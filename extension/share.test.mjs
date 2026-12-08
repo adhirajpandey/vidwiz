@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { ApiError, createShare, markShared } from "./api.js";
+import { SHARE_ERRORS, copyShareLink } from "./share.js";
 
 // A session token that expires in an hour.
 const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
@@ -68,5 +69,80 @@ describe("markShared", () => {
     assert.equal(requests[0].url, `https://api.vidwiz.online/v2/shares/${SHARE.token}`);
     assert.equal(requests[0].method, "PATCH");
     assert.deepEqual(requests[0].body, { shared: true });
+  });
+});
+
+// The clipboard reads the ClipboardItem's promise, like Chrome does.
+class FakeClipboardItem {
+  constructor(items) { this.items = items; }
+}
+globalThis.ClipboardItem = FakeClipboardItem;
+
+function clipboard({ fails = null } = {}) {
+  const board = { written: null };
+  board.write = async ([item]) => {
+    // The write starts before the request is sent, which keeps the click's activation.
+    board.requestsAtWrite = requests.length;
+    assert.ok(item instanceof FakeClipboardItem);
+    const blob = await item.items["text/plain"];
+    if (fails) throw fails;
+    assert.equal(blob.type, "text/plain");
+    board.written = await blob.text();
+  };
+  return board;
+}
+
+describe("copyShareLink", () => {
+  it("writes the share URL, then marks the share as shared", async () => {
+    responses.push(respond(201, SHARE), respond(200, { ...SHARE, shared_at: "2026-12-09T10:00:01Z" }));
+    const board = clipboard();
+    assert.deepEqual(await copyShareLink(7, board), SHARE);
+    assert.equal(board.requestsAtWrite, 0);
+    assert.equal(board.written, `https://vidwiz.online/s/${SHARE.token}`);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(requests.map(({ method, url, body }) => [method, url, body]), [
+      ["POST", "https://api.vidwiz.online/v2/shares", { moment_id: 7 }],
+      ["PATCH", `https://api.vidwiz.online/v2/shares/${SHARE.token}`, { shared: true }],
+    ]);
+  });
+
+  it("doesn't mark the share when the clipboard write fails", async () => {
+    responses.push(respond(200, SHARE));
+    const board = clipboard({ fails: new DOMException("Document is not focused.", "NotAllowedError") });
+    await assert.rejects(copyShareLink(7, board), { message: SHARE_ERRORS.failed });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(requests.map(({ method }) => method), ["POST"]);
+  });
+
+  it("ignores a failure to mark, since the link was copied", async () => {
+    responses.push(respond(201, SHARE), respond(500, {}));
+    const board = clipboard();
+    assert.deepEqual(await copyShareLink(7, board), SHARE);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(requests.length, 2);
+  });
+
+  it("says when the moment is past the end of the video", async () => {
+    responses.push(respond(409, { error: { code: "MOMENT_UNRESOLVED", message: "Moment is past the end of the video", details: null } }));
+    const board = clipboard();
+    await assert.rejects(copyShareLink(7, board), { message: SHARE_ERRORS.unresolved });
+    assert.equal(SHARE_ERRORS.unresolved, "This moment is past the end of the video.");
+    assert.equal(board.written, null);
+    assert.equal(requests.length, 1);
+  });
+
+  it("says the link was not created for any other failure", async () => {
+    responses.push(respond(404, { error: { code: "NOT_FOUND", message: "Moment not found" } }));
+    await assert.rejects(copyShareLink(7, clipboard()), { message: "The link was not created." });
+    responses.push(respond(409, { error: { code: "CONFLICT", message: "Conflict" } }));
+    await assert.rejects(copyShareLink(7, clipboard()), { message: SHARE_ERRORS.failed });
+    responses.push(new TypeError("Failed to fetch"));
+    await assert.rejects(copyShareLink(7, clipboard()), { message: SHARE_ERRORS.failed });
+  });
+
+  it("passes a 401 through so the popup shows the login view", async () => {
+    responses.push(respond(401, { error: { code: "UNAUTHORIZED", message: "Not signed in" } }));
+    await assert.rejects(copyShareLink(7, clipboard()), (error) => error instanceof ApiError && error.status === 401);
+    assert.equal(storage.token, undefined);
   });
 });
