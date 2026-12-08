@@ -168,9 +168,11 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
     try { if (!sessionStorage.getItem('guestSessionId')) sessionStorage.setItem('guestSessionId', crypto.randomUUID()); } catch { /* storage blocked */ }
   };
   const youtube = youtubeShareUrl(videoId, moment?.at_seconds);
+  // Same request as the time chip: the player adds its own 2 seconds, so this
+  // plays from the cue second.
   const play = () => {
-    if (cue === undefined) return;
-    player.current?.watch(cue);
+    if (!moment) return;
+    player.current?.watch(playFrom(moment));
     setPlayed(true);
   };
 

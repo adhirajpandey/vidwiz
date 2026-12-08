@@ -107,8 +107,8 @@ describe('a shared moment', () => {
     expect(state.player).toMatchObject({ videoId: 'dQw4w9WgXcQ', start: 749 });
     expect(state.watch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Play the moment' }));
-    // The player adds its own 2 seconds, so 751 plays from 749, the cue.
-    expect(state.watch).toHaveBeenLastCalledWith(749);
+    // The same request as the time chip; the player's own lead-in takes it to the cue.
+    expect(state.watch).toHaveBeenLastCalledWith(751);
     fireEvent.click(screen.getByRole('button', { name: 'Play again' }));
     expect(state.watch).toHaveBeenCalledTimes(2);
   });
