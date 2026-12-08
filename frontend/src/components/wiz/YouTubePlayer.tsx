@@ -14,11 +14,11 @@ export interface Player {
 }
 export interface PlayerOptions {
   videoId: string;
-  playerVars: { origin: string; rel: number; playsinline: number };
+  playerVars: { origin: string; rel: number; playsinline: number; start?: number };
   events: {
     onReady: () => void;
     onStateChange: (event: { data: number }) => void;
-    onError: () => void;
+    onError: (event: { data: number }) => void;
     onAutoplayBlocked: () => void;
   };
 }
@@ -49,14 +49,25 @@ function loadYouTubeAPI(): Promise<YouTubeAPI> {
   return apiPromise;
 }
 
+/** YouTube's error codes for a removed or private video (100) and an uploader who blocks embedding (101, 150). */
+const UNAVAILABLE_CODES = [100, 101, 150];
+
 interface PlayerProps {
   videoId: string;
+  /** Second the video is cued at when the player loads. It doesn't start playing. */
+  start?: number;
   /** Called with the whole-second playback position whenever it changes, including seeks while paused. */
   onTimeUpdate?: (seconds: number) => void;
+  /**
+   * Called with YouTube's error code when the video can't play here: removed,
+   * private, or blocked from embedding. The caller then shows its own way out,
+   * so the player skips its Open on YouTube notice.
+   */
+  onUnavailable?: (code: number) => void;
   className?: string;
 }
 
-const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouTubePlayer({ videoId, onTimeUpdate, className }, ref) {
+const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouTubePlayer({ videoId, start, onTimeUpdate, onUnavailable, className }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
   const queued = useRef<{ videoId: string; seconds: number } | null>(null);
@@ -64,6 +75,12 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
   const currentTime = useRef<() => number | null>(() => null);
   const onTime = useRef(onTimeUpdate);
   onTime.current = onTimeUpdate;
+  const onBlocked = useRef(onUnavailable);
+  onBlocked.current = onUnavailable;
+  // The cue second applies when a player is created for a video, like its other options.
+  const cue = start !== undefined && Number.isFinite(start) ? Math.max(0, Math.floor(start)) : undefined;
+  const cueRef = useRef(cue);
+  cueRef.current = cue;
   const [notice, setNotice] = useState<{ message: string; seconds: number } | null>(null);
 
   useImperativeHandle(ref, () => ({
@@ -76,8 +93,12 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
     let player: Player | undefined;
     let ready = false;
     let failed = false;
+    // Set when the caller took over an unavailable video, so later requests stay quiet.
+    let handedOff = false;
     let pending: number | null = null;
-    let lastSeconds = 0;
+    // Where the notice's YouTube link starts: the last request's lead-in, or the cue.
+    const initialCue = cueRef.current;
+    let lastStart = initialCue ?? 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // YouTube can report blocked autoplay just before playback starts, so the
     // help waits briefly instead of shifting the controls below the player.
@@ -108,7 +129,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
       clearTimer();
       clearBlocked();
       pending = null;
-      setNotice({ message, seconds: lastSeconds });
+      setNotice({ message, seconds: lastStart });
     };
     const play = () => {
       if (!ready || !player || pending === null) return;
@@ -123,8 +144,8 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
       }
     };
     watch.current = seconds => {
-      if (disposed || !Number.isFinite(seconds) || seconds < 0) return;
-      lastSeconds = seconds;
+      if (disposed || handedOff || !Number.isFinite(seconds) || seconds < 0) return;
+      lastStart = Math.max(0, seconds - 2);
       pending = seconds;
       setNotice(null);
       clearTimer();
@@ -147,7 +168,8 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
     void loadYouTubeAPI().then(api => {
       if (disposed) return;
       player = new api.Player(element, {
-        videoId, playerVars: { origin: window.location.origin, rel: 0, playsinline: 1 },
+        videoId,
+        playerVars: { origin: window.location.origin, rel: 0, playsinline: 1, ...(initialCue !== undefined && { start: initialCue }) },
         events: {
           onReady: () => { if (!disposed) { ready = true; play(); } },
           onStateChange: event => {
@@ -155,7 +177,20 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
             reportTime();
             if (event.data === 1) { clearTimer(); clearBlocked(); setNotice(null); }
           },
-          onError: () => { failed = true; showFailure('The video player is unavailable. Watch this passage on YouTube.'); },
+          onError: event => {
+            failed = true;
+            if (disposed) return;
+            if (onBlocked.current && UNAVAILABLE_CODES.includes(event.data)) {
+              handedOff = true;
+              clearTimer();
+              clearBlocked();
+              pending = null;
+              setNotice(null);
+              onBlocked.current(event.data);
+              return;
+            }
+            showFailure('The video player is unavailable. Watch this passage on YouTube.');
+          },
           onAutoplayBlocked: () => {
             if (disposed || failed || isPlaying()) return;
             clearBlocked();
@@ -186,7 +221,7 @@ const YouTubePlayer = forwardRef<YouTubePlayerHandle, PlayerProps>(function YouT
     <div ref={mount} className="aspect-video overflow-hidden bg-black [&_iframe]:h-full [&_iframe]:w-full" />
     {notice && <div role="status" className="p-3 text-sm bg-muted text-foreground">
       {notice.message}{' '}
-      <a className="underline wiz-accent-text" href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&t=${Math.max(0, Math.floor(notice.seconds - 2))}s`}
+      <a className="underline wiz-accent-text" href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&t=${Math.floor(notice.seconds)}s`}
         target="_blank" rel="noopener noreferrer">Open on YouTube</a>
     </div>}
   </div>;
