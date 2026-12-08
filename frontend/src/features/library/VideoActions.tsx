@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react';
-import { MoreHorizontal, Trash2 } from 'lucide-react';
+import { MoreHorizontal, Share2, Trash2 } from 'lucide-react';
 import type { LibraryVideo } from '../../api';
 import { normalizeApiError } from '../../api/errors';
 import Button from '../../components/ui/Button';
 import { Dialog, DialogContent } from '../../components/ui/Dialog';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/Menu';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/ui/Menu';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useNotify } from '../../hooks/useNotify';
 import { plural } from '../../lib/format';
+import ShareMark from '../shares/ShareMark';
+import ShareSheet from '../shares/ShareSheet';
+import { useShares } from '../shares/queries';
 import { useRemoveVideo } from './queries';
 
 function consequence(video: LibraryVideo): string {
@@ -26,6 +29,13 @@ export default function VideoActions({ video }: { video: LibraryVideo }) {
   const [error, setError] = useState<string | null>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const share = useShares().videos.get(video.video_id);
+  const [sharing, setSharing] = useState(false);
+  const shareSelected = useRef(false);
+  // The sheet hands focus back to what opened it: the menu, or the link mark while it is still there.
+  const sheetOpener = useRef<HTMLButtonElement | null>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
+  const openSheet = (from: HTMLButtonElement | null) => { sheetOpener.current = from; setSharing(true); };
 
   const changeOpen = (next: boolean) => {
     if (remove.isPending) return;
@@ -41,7 +51,8 @@ export default function VideoActions({ video }: { video: LibraryVideo }) {
   };
 
   return (
-    <>
+    <div className="flex items-center">
+      {share && <ShareMark ref={markButton} share={share} onOpen={() => openSheet(markButton.current)} />}
       <Menu>
         <Tooltip label="Video actions">
           <MenuTrigger asChild>
@@ -50,7 +61,11 @@ export default function VideoActions({ video }: { video: LibraryVideo }) {
             </Button>
           </MenuTrigger>
         </Tooltip>
-        <MenuContent onCloseAutoFocus={event => { if (open) event.preventDefault(); }}>
+        <MenuContent onCloseAutoFocus={event => { if (open || shareSelected.current) event.preventDefault(); shareSelected.current = false; }}>
+          <MenuItem onSelect={() => { shareSelected.current = true; openSheet(actionsButton.current); }}>
+            <Share2 className="size-4" />Share video
+          </MenuItem>
+          <MenuSeparator />
           <MenuItem className="text-destructive" onSelect={() => changeOpen(true)}>
             <Trash2 className="size-4" />Delete
           </MenuItem>
@@ -70,6 +85,12 @@ export default function VideoActions({ video }: { video: LibraryVideo }) {
           </div>
         </DialogContent>
       </Dialog>
-    </>
+      <ShareSheet
+        subject={{ kind: 'video', videoId: video.video_id, title: video.title }}
+        open={sharing}
+        onOpenChange={setSharing}
+        onCloseAutoFocus={event => { event.preventDefault(); (sheetOpener.current?.isConnected ? sheetOpener.current : actionsButton.current)?.focus(); }}
+      />
+    </div>
   );
 }
