@@ -209,6 +209,26 @@ def stop(db: Session, user_id: int, token: str) -> None:
     db.commit()
 
 
+def take_down(db: Session, token: str) -> None:
+    """An admin ends a link reported for abuse."""
+    if not valid_token(token) or not _end(db, Share.token == token):
+        raise NotFoundError("Share not found")
+    db.commit()
+
+
+def end_moment_share(db: Session, moment_id: int) -> list:
+    """End a moment's share before the moment is deleted, in the same transaction.
+
+    Without this, the delete fails on the shares check constraint.
+    """
+    return _end(db, Share.kind == ShareKind.MOMENT, Share.moment_id == moment_id)
+
+
+def end_video_shares(db: Session, user_id: int, video_id: str) -> list:
+    """End the user's shares of both kinds on a video leaving their library."""
+    return _end(db, Share.user_id == user_id, Share.video_id == video_id)
+
+
 def _end(db: Session, *conditions) -> list:
     """End the shares matching `conditions` that are not ended, without committing."""
     return list(

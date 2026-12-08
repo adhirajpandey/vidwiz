@@ -898,5 +898,6 @@ def update(db: Session, moment: Moment, fields: dict) -> Moment:
 
 def delete(db: Session, moment: Moment) -> None:
     logger.debug("Deleting moment", extra={"moment_id": moment.id})
+    shares_service.end_moment_share(db, moment.id)
     db.delete(moment)
     db.commit()

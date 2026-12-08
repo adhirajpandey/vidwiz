@@ -14,6 +14,7 @@ from src.library.schemas import (
     LibraryVideo,
 )
 from src.moments.models import Moment
+from src.shares import service as shares_service
 from src.videos.models import Video
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ def save_video(db: Session, user_id: int, video_id: str) -> None:
 def remove_video(db: Session, user_id: int, video_id: str) -> bool:
     """Delete a video from the library with the user's moments and chats for it.
 
+    The user's shares on the video, of both kinds, end in the same transaction.
     The video row, transcript, and overview are shared between users, so they
     stay. So does the credits ledger entry, which keeps a paid chat unlocked if
     the user saves the video again.
@@ -62,6 +64,7 @@ def remove_video(db: Session, user_id: int, video_id: str) -> bool:
         .where(Conversation.id.in_(conversation_ids))
         .execution_options(synchronize_session=False)
     )
+    shares_service.end_video_shares(db, user_id, video_id)
     db.execute(
         delete(Moment)
         .where(Moment.user_id == user_id, Moment.video_id == video_id)

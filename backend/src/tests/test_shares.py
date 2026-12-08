@@ -7,6 +7,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import delete, event, func, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from src import transcripts
@@ -19,7 +20,13 @@ from src.moments.models import AiStatus, CaptureSource, Moment
 from src.shares import service as shares_service
 from src.shares.models import Share
 from src.shares.schemas import ShareCreate
-from src.tests.test_moments import TRANSCRIPT, VIDEO_ID, auth_headers, capture
+from src.tests.test_moments import (
+    TRANSCRIPT,
+    VIDEO_ID,
+    admin_headers,
+    auth_headers,
+    capture,
+)
 from src.videos.models import OverviewStatus, TranscriptStatus, Video
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -720,3 +727,91 @@ async def test_save_rejects_the_owner_ended_and_unknown_shares(
     assert ended.status_code == 404
     assert ended_own.status_code == 404
     assert save_counts(db_session, share) == 0
+
+
+def share_row(db_session, share: dict) -> Share:
+    row = db_session.scalar(select(Share).where(Share.token == share["token"]))
+    db_session.refresh(row)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_moment_delete_ends_its_share_and_keeps_counts(
+    client, db_session, user, other
+):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+    public_url = f"/v2/public/shares/{share['token']}"
+    await client.post(f"{public_url}/views")
+    await client.post(f"/v2/shares/{share['token']}/save", headers=auth_headers(other))
+
+    deleted = await client.delete(
+        f"/v2/moments/{moment.id}", headers=auth_headers(user)
+    )
+
+    assert deleted.status_code == 200
+    row = share_row(db_session, share)
+    assert row.ended_at is not None
+    assert row.moment_id is None
+    assert (row.view_count, row.save_count) == (1, 1)
+    assert (await client.get(public_url)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_library_removal_ends_shares_of_both_kinds(client, db_session, user):
+    moment, _ = capture(db_session, user, at=100)
+    capture(db_session, user, at=300)
+    elsewhere, _ = capture(db_session, user, video="ooooooooooo")
+    moment_share = await share_moment(client, user, moment)
+    video_share = await share_video(client, user)
+    other_share = await share_moment(client, user, elsewhere)
+    await client.post(f"/v2/public/shares/{video_share['token']}/views")
+
+    removed = await client.delete(f"/v2/library/{VIDEO_ID}", headers=auth_headers(user))
+
+    assert removed.status_code == 200
+    ended_moment = share_row(db_session, moment_share)
+    ended_video = share_row(db_session, video_share)
+    assert ended_moment.ended_at is not None
+    assert ended_moment.moment_id is None
+    assert ended_video.ended_at is not None
+    assert ended_video.view_count == 1
+    assert share_row(db_session, other_share).ended_at is None
+    for share in (moment_share, video_share):
+        response = await client.get(f"/v2/public/shares/{share['token']}")
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_moment_with_a_live_share_fails(client, db_session, user):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+
+    with pytest.raises(IntegrityError, match="shares_kind_target"):
+        with db_session.begin_nested():
+            db_session.execute(delete(Moment).where(Moment.id == moment.id))
+
+    assert share_row(db_session, share).moment_id == moment.id
+
+
+@pytest.mark.asyncio
+async def test_admin_takes_down_a_link(client, db_session, user):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+    url = f"/v2/internal/shares/{share['token']}"
+
+    no_admin = await client.delete(url)
+    as_user = await client.delete(url, headers=auth_headers(user))
+    taken_down = await client.delete(url, headers=admin_headers())
+    again = await client.delete(url, headers=admin_headers())
+    malformed = await client.delete(
+        "/v2/internal/shares/short", headers=admin_headers()
+    )
+
+    assert no_admin.status_code == 401
+    assert as_user.status_code == 403
+    assert taken_down.status_code == 204
+    assert again.status_code == 404
+    assert malformed.status_code == 404
+    public = await client.get(f"/v2/public/shares/{share['token']}")
+    assert public.status_code == 404
