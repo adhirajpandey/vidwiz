@@ -235,3 +235,27 @@ def test_create_returns_the_live_share_a_conflicting_insert_made(engine, saved):
 
     assert (token, created) == ("winnertoken", False)
     assert len(shares_of(saved)) == 1
+
+
+def test_a_public_read_racing_the_moment_delete_is_a_404(engine, saved):
+    token, _ = create_share(saved, moment_id=saved.moment_id)
+    fired = []
+
+    def delete_first(_conn, cursor, statement, *_):
+        if fired or not statement.startswith("SELECT moments."):
+            return
+        fired.append(True)
+        cursor.execute(
+            "UPDATE shares SET ended_at = now() WHERE moment_id = %s",
+            (saved.moment_id,),
+        )
+        cursor.execute("DELETE FROM moments WHERE id = %s", (saved.moment_id,))
+
+    with saved.session() as db:
+        event.listen(engine, "before_cursor_execute", delete_first)
+        try:
+            with pytest.raises(NotFoundError):
+                shares_service.public_read(db, token, None)
+        finally:
+            event.remove(engine, "before_cursor_execute", delete_first)
+    assert fired == [True]

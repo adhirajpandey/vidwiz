@@ -382,6 +382,10 @@ def public_read(db: Session, token: str, viewer_id: int | None) -> PublicShareRe
         )
         for moment in db.execute(query).scalars()
     ]
+    if share.kind == ShareKind.MOMENT and not moments:
+        # The moment was deleted after the share was read; its delete ended it.
+        record_share_event(share.kind.value, "not_found")
+        raise NotFoundError("Share not found")
     overview = None
     if share.kind == ShareKind.VIDEO and video.overview_status == OverviewStatus.READY:
         overview = PublicOverview(
