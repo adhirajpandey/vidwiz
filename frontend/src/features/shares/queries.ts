@@ -89,9 +89,20 @@ export function useInvalidateShares() {
   return useCallback(() => void queryClient.invalidateQueries({ queryKey: shareKeys.all }), [queryClient]);
 }
 
-/** Get-or-create when the sheet opens, so the token exists before the tap that copies it. */
+/**
+ * Opens the sheet's link. A moment or video is get-or-create, so the token
+ * exists before the tap that copies it. A link known only by its token, and
+ * missing from the owner's list of copied or sent links, is marked shared,
+ * which also returns it: its owner reached it by its address, so it left the
+ * sheet somehow.
+ */
 export function useOpenShare() {
-  return useMutation({ mutationFn: (target: ShareTarget) => sharesApi.create(target) });
+  const invalidate = useInvalidateShares();
+  return useMutation({
+    mutationFn: (target: ShareTarget | { token: string }) =>
+      'token' in target ? sharesApi.update(target.token, { shared: true }) : sharesApi.create(target),
+    onSuccess: (_share, target) => { if ('token' in target) invalidate(); },
+  });
 }
 
 /** Includes or hides notes, or marks the link as copied or sent. */

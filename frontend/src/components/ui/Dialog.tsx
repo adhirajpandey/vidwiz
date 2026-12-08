@@ -13,7 +13,7 @@ export function DialogContent({ title, description, children, className, ...prop
   description?: string;
   children: ReactNode;
   className?: string;
-} & Pick<ComponentPropsWithoutRef<typeof RadixDialog.Content>, 'onOpenAutoFocus' | 'onCloseAutoFocus'>) {
+} & Pick<ComponentPropsWithoutRef<typeof RadixDialog.Content>, 'onOpenAutoFocus' | 'onCloseAutoFocus' | 'onEscapeKeyDown'>) {
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-50 bg-[hsl(236_36%_10%/0.45)]" />
