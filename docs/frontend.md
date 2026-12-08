@@ -24,7 +24,9 @@ Workers.
   links). Pure helpers live in their own `.ts` files so component files only
   export components.
 - `src/components/ui/`: small primitives (Button, Input, Tabs, Dialog, Menu,
-  TimeChip, Thumbnail, EmptyState, ErrorState, Spinner, Toast).
+  TimeChip, Thumbnail, EmptyState, ErrorState, Spinner, Toast). A dialog is
+  at most the screen height less 2rem and scrolls inside, so short phone
+  screens never cut it off.
 - `src/components/wiz/`: the chat thread, Markdown rendering with citations,
   and the YouTube player.
 - `src/api/`: the fetch wrapper, SSE reader, error normalization, types, and one
@@ -182,10 +184,13 @@ Workers.
   Library rows separate channel, moment count, chats, activity, and the latest
   moment text. Feed groups follow capture order, with moments in video-time
   order inside each group. Quote-only moments keep their text preview.
-- **Video actions**: each Library row has a menu with Delete. A dialog states
+- **Video actions**: each Library row has a menu with Share video, a
+  separator, and Delete. The actions sit in their own column beside the row's
+  link. A dialog states
   how many moments and chats go with the video, starts on Cancel, and has no
   undo. Deleting the only row on the final page moves to the page before it.
-- **Moment actions**: note editors use Enter to save, Shift+Enter for a new
+- **Moment actions**: the menu offers Share, Edit note or Add note, and
+  Delete. Note editors use Enter to save, Shift+Enter for a new
   line, and Escape to cancel, matching the extension. Deleting asks inline
   before making a request. Escape or
   Cancel returns focus to the actions button. Only one row can edit a note or
@@ -244,6 +249,35 @@ Workers.
 - **Guests**: the landing page starts a guest conversation for a pasted link
   and opens the workspace on the Ask tab, at the link's start time (`t`) when
   it has one.
+- **Sharing** (`features/shares/ShareSheet.tsx`): Share in a moment's menu,
+  Share video in a Library row's menu, and a Share button top right of the
+  video title (signed in only) open the share sheet.
+  - Opening it calls `POST /v2/shares`, which returns the live link or makes
+    one, then previews it from the public read with `SharedMoment`, the same
+    component the public page uses, so the sharer sees what recipients see. A
+    video preview shows three moments and counts the rest. Below it, an "In
+    chats" card shows the chat app preview's title, description, and image.
+  - Include my note (or notes) sends `PATCH` and reads the preview again; a
+    failure rolls the box back with a toast. It starts on only for a moment
+    that already has a note.
+  - Copy link is the main button. Share… appears when `navigator.canShare`
+    allows it and leads on touch screens (`pointer: coarse`). Either one marks
+    the link shared (`PATCH {shared: true}`) only after it succeeds; a
+    cancelled system sheet leaves it unshared. When copying fails, a toast and
+    a read-only link field appear, and copying from that field marks it shared.
+  - Once shared, the sheet shows "Shared {d MMM} · opened N times" and Stop
+    sharing, which asks inline first; Escape answers the question without
+    closing the sheet. Dates from the API carry offsets without a colon
+    (`+0530`), which `parseApiDate` fixes before parsing.
+  - A video outside the library gets a `404`; the sheet offers Add to
+    library, then creates the link. A moment past the end of its video gets
+    `409 MOMENT_UNRESOLVED` and says so.
+  - `useShares` lists the live links that were copied or sent. Shared moments
+    and Library rows show a link mark beside their menu. Its hint gives the
+    open count, and it opens the sheet. While a shared moment's note is included, its note
+    editor says "Shown on your shared link." Every share change, moment
+    delete, and library delete refreshes the list and cached public reads.
+  - Closing the sheet returns focus to the menu or mark that opened it.
 - **Shared links**: `/s/:token` (`features/shares/SharedPage.tsx`) is public
   and lazy-loaded. Signed out it renders in the public shell, signed in in the
   app shell. From 1024px the player, title, channel, and a Watch on YouTube
@@ -276,7 +310,10 @@ Workers.
   - One open is counted per tab (`share-viewed:<token>` in session storage)
     after the page has been visible for two seconds in a row. The owner's
     visits are never counted, and the owner sees "This is your link" instead
-    of Save.
+    of Save. Its Manage button opens the share sheet by token, with the link
+    from the owner's list; a link missing from it is marked shared, since
+    its owner reached it by its address. Stopping the link there shows the
+    ended page.
   - Notes are plain text with their line breaks, and links in them aren't
     clickable. The footer's Report link emails support with the link.
 - **Search links**: moment hits open Moments at the saved moment as an arrival;
