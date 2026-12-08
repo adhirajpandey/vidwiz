@@ -57,8 +57,8 @@ function SheetContent({ subject, close, onCloseAutoFocus }: {
       title={kind === 'video' ? 'Share video' : 'Share moment'}
       description={NOTICE[kind]}
       className="max-w-lg"
-      // Nothing is focused first: the close button's tooltip would open over the title.
-      onOpenAutoFocus={event => event.preventDefault()}
+      // The dialog itself takes focus, not its close button, whose tooltip would open over the title.
+      onOpenAutoFocus={event => { event.preventDefault(); (event.target as HTMLElement).focus(); }}
       onCloseAutoFocus={onCloseAutoFocus}
       onEscapeKeyDown={event => { if (confirming) { event.preventDefault(); setConfirming(false); } }}
     >
