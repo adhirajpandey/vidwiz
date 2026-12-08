@@ -41,9 +41,11 @@ export async function removeToken() {
 }
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = null) {
     super(message);
     this.status = status;
+    // The API's error code, such as MOMENT_UNRESOLVED, when it sent one.
+    this.code = code;
   }
 }
 
@@ -71,12 +73,12 @@ export async function api(path, { method = "GET", body } = {}) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401) await clearToken(token);
-    // API errors look like { error: { message, details } }.
+    // API errors look like { error: { code, message, details } }.
     const details = data?.error?.details;
     const message = response.status === 422 && Array.isArray(details) && details.length
       ? details.map((detail) => detail.message).join("; ")
       : data?.error?.message || FALLBACK[response.status] || FALLBACK[500];
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, data?.error?.code ?? null);
   }
   return data;
 }
@@ -93,6 +95,16 @@ export function capture({ videoId, title, seconds, note, ai }) {
       source: "extension",
     },
   });
+}
+
+/** Gets or creates the moment's live share link. Notes follow the server's default. */
+export function createShare(momentId) {
+  return api("/shares", { method: "POST", body: { moment_id: momentId } });
+}
+
+/** Marks the share as copied or sent. Repeating it changes nothing. */
+export function markShared(token) {
+  return api(`/shares/${encodeURIComponent(token)}`, { method: "PATCH", body: { shared: true } });
 }
 
 export function formatClock(seconds) {
