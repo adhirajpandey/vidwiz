@@ -281,6 +281,17 @@ describe('open counts', () => {
     expect(sharesApi.view).toHaveBeenCalledOnce();
   });
 
+  it('sends nothing when the visitor leaves before two seconds', async () => {
+    setup(momentShare());
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Riya shared a moment' })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1999));
+    cleanup();
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); vi.advanceTimersByTime(5000); });
+    expect(sharesApi.view).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(`share-viewed:${TOKEN}`)).toBeNull();
+  });
+
   it('waits while the tab is hidden and restarts the two seconds when it shows', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     setup(momentShare());
