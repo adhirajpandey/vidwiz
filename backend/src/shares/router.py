@@ -7,13 +7,18 @@ from sqlalchemy.orm import Session
 from src.auth.dependencies import get_current_user_id, get_optional_user_id
 from src.database import get_db
 from src.exceptions import BadRequestError
+from src.moments import service as moments_service
+from src.moments.schemas import MomentRead
 from src.shares import service as shares_service
 from src.shares.schemas import (
+    MomentShareSaved,
     PublicShareRead,
     ShareCreate,
     ShareList,
     ShareRead,
+    ShareSaved,
     ShareUpdate,
+    VideoShareSaved,
 )
 from src.videos.utils import normalize_youtube_video_id
 
@@ -92,6 +97,32 @@ def stop_share(
 ) -> Response:
     shares_service.stop(db, user_id, token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/shares/{token}/save",
+    response_model=ShareSaved,
+    status_code=status.HTTP_201_CREATED,
+    description=(
+        "Save someone's shared moment or video to your library. Free: no AI line "
+        "and no credits. A moment returns 201, or 200 when you already had one "
+        "within 10 seconds. A video returns 200."
+    ),
+)
+def save_share(
+    token: str,
+    response: Response,
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> ShareSaved:
+    share = shares_service.get_saveable(db, user_id, token)
+    moment, merged = moments_service.save_from_share(db, user_id, share)
+    if moment is None:
+        response.status_code = status.HTTP_200_OK
+        return VideoShareSaved(video_id=share.video_id)
+    if merged:
+        response.status_code = status.HTTP_200_OK
+    return MomentShareSaved(moment=MomentRead.model_validate(moment), merged=merged)
 
 
 @router.get(

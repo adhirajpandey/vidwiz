@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from src import transcripts
 from src.auth import service as auth_service
 from src.config import settings
+from src.credits.models import CreditsLedger
 from src.library.models import LibraryItem
 from src.moments import service as moments_service
 from src.moments.models import AiStatus, CaptureSource, Moment
@@ -614,3 +615,108 @@ async def test_views_count_live_shares_and_never_the_owner(
     row = db_session.get(Share, _share_id(db_session, share))
     db_session.refresh(row)
     assert row.view_count == 2
+
+
+def save_counts(db_session, share: dict) -> int:
+    return db_session.scalar(
+        select(Share.save_count).where(Share.token == share["token"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_saving_a_moment_share_is_free_and_merges_without_appending(
+    client, db_session, user, other, transcript_ready
+):
+    shared, _ = capture(db_session, user, at=100, note="Owner's note", ai=True)
+    share = await share_moment(client, user, shared)
+    url = f"/v2/shares/{share['token']}/save"
+    headers = auth_headers(other)
+    ledger_before = db_session.scalar(select(func.count()).select_from(CreditsLedger))
+
+    created = await client.post(url, headers=headers)
+    again = await client.post(url, headers=headers)
+
+    assert created.status_code == 201
+    body = created.json()
+    assert set(body) == {"kind", "moment", "merged"}
+    assert body["kind"] == "moment"
+    assert body["merged"] is False
+    saved = body["moment"]
+    assert saved["at_seconds"] == 100
+    assert saved["source"] == "web"
+    assert saved["ai_status"] == "not_requested"
+    assert saved["note"] is None
+    assert saved["quote"] == shared.quote
+    assert again.status_code == 200
+    assert again.json()["merged"] is True
+    assert again.json()["moment"]["id"] == saved["id"]
+    assert again.json()["moment"]["note"] is None
+    assert db_session.get(LibraryItem, (other.id, VIDEO_ID)) is not None
+    ledger_after = db_session.scalar(select(func.count()).select_from(CreditsLedger))
+    assert ledger_after == ledger_before
+    assert save_counts(db_session, share) == 2
+
+
+@pytest.mark.asyncio
+async def test_saving_next_to_an_existing_moment_keeps_it_unchanged(
+    client, db_session, user, other
+):
+    shared, _ = capture(db_session, user, at=100, note="Owner's note")
+    mine, _ = capture(db_session, other, at=108, note="Mine")
+    share = await share_moment(client, user, shared)
+
+    response = await client.post(
+        f"/v2/shares/{share['token']}/save", headers=auth_headers(other)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["merged"] is True
+    assert response.json()["moment"]["id"] == mine.id
+    assert response.json()["moment"]["note"] == "Mine"
+
+
+@pytest.mark.asyncio
+async def test_saving_a_video_share_saves_the_video_only(
+    client, db_session, user, other
+):
+    capture(db_session, user, at=100)
+    share = await share_video(client, user)
+
+    response = await client.post(
+        f"/v2/shares/{share['token']}/save", headers=auth_headers(other)
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"kind": "video", "video_id": VIDEO_ID}
+    assert db_session.get(LibraryItem, (other.id, VIDEO_ID)) is not None
+    assert (
+        db_session.scalar(
+            select(func.count()).select_from(Moment).where(Moment.user_id == other.id)
+        )
+        == 0
+    )
+    assert save_counts(db_session, share) == 1
+
+
+@pytest.mark.asyncio
+async def test_save_rejects_the_owner_ended_and_unknown_shares(
+    client, db_session, user, other
+):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+    url = f"/v2/shares/{share['token']}/save"
+
+    own = await client.post(url, headers=auth_headers(user))
+    signed_out = await client.post(url)
+    malformed = await client.post("/v2/shares/bad/save", headers=auth_headers(other))
+    await client.delete(f"/v2/shares/{share['token']}", headers=auth_headers(user))
+    ended = await client.post(url, headers=auth_headers(other))
+    ended_own = await client.post(url, headers=auth_headers(user))
+
+    assert own.status_code == 409
+    assert own.json()["error"]["code"] == "OWN_SHARE"
+    assert signed_out.status_code == 401
+    assert malformed.status_code == 404
+    assert ended.status_code == 404
+    assert ended_own.status_code == 404
+    assert save_counts(db_session, share) == 0

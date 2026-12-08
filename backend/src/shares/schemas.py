@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from src.models import ApiModel
+from src.moments.schemas import MomentRead
 from src.shares.models import ShareKind
 from src.videos.utils import normalize_youtube_video_id
 
@@ -51,6 +52,22 @@ class ShareRead(ApiModel):
 
 class ShareList(ApiModel):
     items: list[ShareRead]
+
+
+class MomentShareSaved(ApiModel):
+    kind: Literal["moment"] = "moment"
+    moment: MomentRead
+    merged: bool = Field(
+        description="True when you already had a moment within 10 seconds"
+    )
+
+
+class VideoShareSaved(ApiModel):
+    kind: Literal["video"] = "video"
+    video_id: str
+
+
+ShareSaved = MomentShareSaved | VideoShareSaved
 
 
 # The public page's response. Its own models, never MomentRead or VideoRead, so a

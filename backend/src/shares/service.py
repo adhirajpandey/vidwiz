@@ -161,6 +161,30 @@ def get_owned(db: Session, user_id: int, token: str) -> Share:
     return share
 
 
+def get_saveable(db: Session, user_id: int, token: str) -> Share:
+    """A live share someone other than its owner can save."""
+    share = None
+    if valid_token(token):
+        share = db.execute(
+            select(Share).where(Share.token == token, is_live())
+        ).scalar_one_or_none()
+    if share is None:
+        raise NotFoundError("Share not found")
+    if share.user_id == user_id:
+        raise ConflictError("This is your own share", code=ErrorCode.OWN_SHARE)
+    return share
+
+
+def count_save(db: Session, share: Share) -> None:
+    """Count a save from this share, committed with the save itself."""
+    db.execute(
+        update(Share)
+        .where(Share.id == share.id)
+        .values(save_count=Share.save_count + 1)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def update_share(db: Session, share: Share, payload: ShareUpdate) -> Share:
     if payload.include_notes is not None:
         share.include_notes = payload.include_notes

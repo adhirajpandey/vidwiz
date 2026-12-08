@@ -22,6 +22,8 @@ from src.library.models import LibraryItem
 from src.logging import current_correlation_id, log_event
 from src.metrics import record_workflow_event
 from src.shared.queues import send_job
+from src.shares import service as shares_service
+from src.shares.models import Share, ShareKind
 from src.moments.models import AiStatus, CaptureSource, Moment, ResolveStatus
 from src.moments.schemas import (
     CaptureCreate,
@@ -345,6 +347,48 @@ def save_passage(
     db.commit()
     db.refresh(moment)
     logger.debug("Saved passage as moment", extra={"moment_id": moment.id})
+    return moment, False
+
+
+def save_from_share(
+    db: Session, user_id: int, share: Share
+) -> tuple[Moment | None, bool]:
+    """Save a shared moment or video for its recipient. No AI line, no credits.
+
+    The time comes from the share, never the client. A moment within 10 seconds
+    of it is returned as merged, with nothing appended. A video share saves only
+    the video and returns no moment.
+    """
+    prepare_video(db, share.video_id)
+    library_service.save_video(db, user_id, share.video_id)
+    shares_service.count_save(db, share)
+    if share.kind == ShareKind.VIDEO:
+        db.commit()
+        return None, False
+
+    at_seconds = db.execute(
+        select(Moment.at_seconds).where(Moment.id == share.moment_id)
+    ).scalar_one()
+    existing = _find_nearby(db, user_id, share.video_id, at_seconds)
+    if existing is not None:
+        db.commit()
+        db.refresh(existing)
+        return existing, True
+
+    moment = Moment(
+        user_id=user_id,
+        video_id=share.video_id,
+        at_seconds=at_seconds,
+        source=CaptureSource.WEB,
+        resolve_status=ResolveStatus.RESOLVED,
+        ai_status=AiStatus.NOT_REQUESTED,
+    )
+    db.add(moment)
+    db.flush()
+    _attach_transcript_work(db, moment, wants_ai=False)
+    db.commit()
+    db.refresh(moment)
+    logger.debug("Saved shared moment", extra={"moment_id": moment.id})
     return moment, False
 
 
