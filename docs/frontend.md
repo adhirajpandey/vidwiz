@@ -258,8 +258,12 @@ Workers.
     video preview shows three moments and counts the rest. Below it, an "In
     chats" card shows the chat app preview's title, description, and image.
   - Include my note (or notes) sends `PATCH` and reads the preview again; a
-    failure rolls the box back with a toast. It starts on only for a moment
-    that already has a note.
+    failure rolls the box back with a toast. The box waits for each change to
+    be answered before it takes another. It starts on only for a moment that
+    already has a note. Notes and marking the link shared are separate
+    requests, and each updates only its own field, so neither undoes the
+    other when they overlap. A preview that fails to load says so, with a
+    retry.
   - Copy link is the main button. Share… appears when `navigator.canShare`
     allows it and leads on touch screens (`pointer: coarse`). Either one marks
     the link shared (`PATCH {shared: true}`) only after it succeeds; a
