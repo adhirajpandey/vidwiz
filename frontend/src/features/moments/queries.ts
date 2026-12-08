@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { momentsApi } from '../../api';
 import type { MomentRead, MomentUpdate, PassageSave } from '../../api';
 import { PROFILE_KEY } from '../../hooks/useProfile';
+import { shareKeys } from '../shares/queries';
 
 export const momentKeys = {
   all: ['moments'] as const,
@@ -26,9 +27,17 @@ export function useUpdateMoment() {
   });
 }
 
+/** Deleting a moment also ends its link, so the link marks refresh too. */
 export function useDeleteMoment() {
   const invalidate = useInvalidateMoments();
-  return useMutation({ mutationFn: (id: number) => momentsApi.remove(id), onSuccess: invalidate });
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => momentsApi.remove(id),
+    onSuccess: () => {
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: shareKeys.all });
+    },
+  });
 }
 
 export function useRequestAi() {
