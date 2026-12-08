@@ -43,7 +43,10 @@ it('saves multiline notes on Enter and ignores shortcuts while typing and compos
 it('starts with notes collapsed, shows the credit notice, and offers View without navigating on save', async () => {
   const onView = vi.fn();
   vi.mocked(momentsApi.capture).mockResolvedValue({ moment: { id: 42 }, merged: false } as Awaited<ReturnType<typeof momentsApi.capture>>);
-  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><CaptureBar videoId="aaaaaaaaaaa" playhead={20} currentTime={() => 20} onView={onView} /></MemoryRouter></QueryClientProvider>);
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const invalidated = () => invalidate.mock.calls.map(([filters]) => filters?.queryKey);
+  render(<QueryClientProvider client={client}><MemoryRouter><CaptureBar videoId="aaaaaaaaaaa" playhead={20} currentTime={() => 20} onView={onView} /></MemoryRouter></QueryClientProvider>);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('No credits left');
   fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
@@ -51,6 +54,8 @@ it('starts with notes collapsed, shows the credit notice, and offers View withou
   await act(async () => fireEvent.submit(screen.getByRole('button', { name: /Save moment/ }).closest('form')!));
   expect(momentsApi.capture).toHaveBeenCalledWith({ video: 'aaaaaaaaaaa', at: 20, note: 'Keep this', ai: true, source: 'web' });
   expect(onView).not.toHaveBeenCalled();
+  // Shared links read moments live; cached reads are refreshed.
+  expect(invalidated()).toContainEqual(['shares', 'public']);
   const action = success.mock.calls[0][2];
   expect(action.label).toBe('View moment');
   action.onClick();

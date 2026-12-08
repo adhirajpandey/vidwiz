@@ -284,6 +284,8 @@ Workers.
     link or its video's link with notes included, its note editor says
     "Shown on your shared link." Every share change, moment
     delete, and library delete refreshes the list and cached public reads.
+    Saving, editing, resolving, or requesting an AI line for a moment
+    refreshes the cached public reads too, since links show moments live.
   - Closing the sheet returns focus to what opened it: the menu, the link
     mark, the title's Share button, or Manage.
 - **Shared links**: `/s/:token` (`features/shares/SharedPage.tsx`) is public

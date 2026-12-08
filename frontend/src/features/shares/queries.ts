@@ -8,6 +8,8 @@ export const shareKeys = {
   all: ['shares'] as const,
   /** The owner's live links that were copied or sent. */
   list: ['shares', 'list'] as const,
+  /** Every cached public read: what links show depends on the moments. */
+  publicAll: ['shares', 'public'] as const,
   /** Both cached reads of one link. */
   publicToken: (token: string) => ['shares', 'public', token] as const,
   /** Signed-in and signed-out reads differ (`viewer_is_owner`), so they are cached apart. */

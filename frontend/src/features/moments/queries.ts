@@ -10,12 +10,17 @@ export const momentKeys = {
   video: (videoId: string) => ['moments', 'video', videoId] as const,
 };
 
-/** Moment changes can affect the feed, a video's list, and the library counts. */
+/**
+ * Moment changes can affect the feed, a video's list, the library counts, and
+ * what shared links show: links read moments live, so a cached preview would
+ * show the old note or AI line.
+ */
 function useInvalidateMoments() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: momentKeys.all });
     void queryClient.invalidateQueries({ queryKey: ['library'] });
+    void queryClient.invalidateQueries({ queryKey: shareKeys.publicAll });
   };
 }
 

@@ -14,6 +14,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { formatClock } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import { momentKeys } from '../moments/queries';
+import { shareKeys } from '../shares/queries';
 
 const kbd = 'rounded-[5px] border-[1.5px] px-1.5 text-xs font-semibold';
 
@@ -77,6 +78,8 @@ export default function CaptureBar({ videoId, currentTime, playhead, onView }: {
       void queryClient.invalidateQueries({ queryKey: momentKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['library'] });
       void queryClient.invalidateQueries({ queryKey: PROFILE_KEY });
+      // A video link lists the new moment.
+      void queryClient.invalidateQueries({ queryKey: shareKeys.publicAll });
       const title = result.merged ? 'Added to a nearby moment' : `Moment saved at ${formatClock(at)}`;
       notify.success(title, '', { label: 'View moment', onClick: () => onView?.(result.moment.id) });
       return 'saved';
