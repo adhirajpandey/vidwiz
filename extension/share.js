@@ -4,6 +4,7 @@ import { ApiError, createShare, markShared, webUrl } from "./api.js";
 export const SHARE_ERRORS = {
   unresolved: "This moment is past the end of the video.",
   failed: "The link was not created.",
+  notCopied: "The link could not be copied.",
 };
 
 /**
@@ -21,8 +22,8 @@ export async function copyShareLink(momentId, clipboard = navigator.clipboard) {
   try {
     await clipboard.write([new ClipboardItem({ "text/plain": link })]);
   } catch (error) {
-    // Prefer the request's own error, which says why.
-    throw shareError(await link.then(() => error, (reason) => reason));
+    // The link was made but the clipboard refused it, or the request failed.
+    throw await link.then(() => new ApiError(0, SHARE_ERRORS.notCopied), shareError);
   }
   const share = await created;
   markShared(share.token).catch(() => {});

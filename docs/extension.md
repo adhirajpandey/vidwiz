@@ -146,8 +146,9 @@ Plain JavaScript modules, no bundler.
     one. The status line says "Link copied" for 3 seconds, like a save. Focus
     returns to the row's "…" button. Errors show in the row, and stay through
     list refreshes until the next copy: "This moment is past the end of the
-    video." for `409 MOMENT_UNRESOLVED`, otherwise "The link was not
-    created." A `401` shows the login view like every other call. It needs
+    video." for `409 MOMENT_UNRESOLVED`, "The link could not be copied."
+    when the link was made but the clipboard write failed, otherwise "The
+    link was not created." A `401` shows the login view like every other call. It needs
     no extra permission: the popup writes to the clipboard during a click.
   - If the tab moves to another video while the popup is open (autoplay or
     navigation), or leaves the video, the popup reloads for what the tab shows

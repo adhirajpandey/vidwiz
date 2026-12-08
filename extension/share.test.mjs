@@ -109,7 +109,9 @@ describe("copyShareLink", () => {
   it("doesn't mark the share when the clipboard write fails", async () => {
     responses.push(respond(200, SHARE));
     const board = clipboard({ fails: new DOMException("Document is not focused.", "NotAllowedError") });
-    await assert.rejects(copyShareLink(7, board), { message: SHARE_ERRORS.failed });
+    // The link exists, so the message says the copy failed, not the link.
+    await assert.rejects(copyShareLink(7, board), { message: "The link could not be copied." });
+    assert.equal(SHARE_ERRORS.notCopied, "The link could not be copied.");
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(requests.map(({ method }) => method), ["POST"]);
   });
