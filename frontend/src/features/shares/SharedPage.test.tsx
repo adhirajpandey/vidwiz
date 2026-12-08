@@ -480,12 +480,12 @@ describe('moving between shares', () => {
     await screen.findByRole('heading', { name: 'Riya shared a moment' });
     act(() => { void navigate(`/s/${OTHER}?save=1`); });
     await screen.findByRole('link', { name: 'Saved · Open' });
-    expect(location()).toBe(`/s/${OTHER}`);
+    await vi.waitFor(() => expect(location()).toBe(`/s/${OTHER}`));
     // The first share is cached, so this reuses the page without a loading state.
     act(() => { void navigate(`/s/${TOKEN}?save=1`); });
     await vi.waitFor(() => expect(sharesApi.save).toHaveBeenCalledTimes(2));
     expect(vi.mocked(sharesApi.save).mock.calls.map(([token]) => token)).toEqual([OTHER, TOKEN]);
-    expect(location()).toBe(`/s/${TOKEN}`);
+    await vi.waitFor(() => expect(location()).toBe(`/s/${TOKEN}`));
     expect((await screen.findByRole('link', { name: 'Saved · Open' })).getAttribute('href')).toBe('/v/dQw4w9WgXcQ?m=5');
   });
 });
