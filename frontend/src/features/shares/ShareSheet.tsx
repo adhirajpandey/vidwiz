@@ -137,7 +137,7 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
     );
   };
   const copy = async () => {
-    if (!share) return;
+    if (!share || notes.isPending) return;
     try {
       await navigator.clipboard.writeText(url);
     } catch (cause) {
@@ -151,7 +151,7 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
     markShared();
   };
   const nativeShare = async () => {
-    if (!share) return;
+    if (!share || notes.isPending) return;
     try {
       await navigator.share({ title: preview.data?.preview.title, url });
     } catch (cause) {
@@ -221,15 +221,18 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
   }
 
   const ready = Boolean(share && preview.data);
+  // Nothing goes out while a notes change is on its way: a link sent now could
+  // show the note the sharer just chose to hide.
+  const sendable = ready && !notes.isPending;
   const isVideo = subject.kind === 'video' || share?.kind === 'video';
   const button = cn('justify-center', touch && 'flex-1');
   const copyButton = (main: boolean) => (
-    <Button variant={main ? 'primary' : 'secondary'} onClick={() => void copy()} disabled={!ready} className={button}>
+    <Button variant={main ? 'primary' : 'secondary'} onClick={() => void copy()} disabled={!sendable} className={button}>
       {copied ? <Check className="size-4" /> : <Copy className="size-4" />}{copied ? 'Copied' : 'Copy link'}
     </Button>
   );
   const shareButton = (main: boolean) => canShare && (
-    <Button variant={main ? 'primary' : 'secondary'} onClick={() => void nativeShare()} disabled={!ready} className={button}>
+    <Button variant={main ? 'primary' : 'secondary'} onClick={() => void nativeShare()} disabled={!sendable} className={button}>
       <Share2 className="size-4" />Share…
     </Button>
   );
@@ -257,7 +260,7 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
             aria-label="Share link"
             onFocus={event => event.currentTarget.select()}
             // Copied by hand: as good as Copy link.
-            onCopy={markShared}
+            onCopy={event => { if (notes.isPending) event.preventDefault(); else markShared(); }}
             className="font-mono text-xs"
           />
           <p className="text-xs text-muted-foreground">Select the link and copy it yourself.</p>

@@ -259,7 +259,9 @@ Workers.
     chats" card shows the chat app preview's title, description, and image.
   - Include my note (or notes) sends `PATCH` and reads the preview again; a
     failure rolls the box back with a toast. The box waits for each change to
-    be answered before it takes another. It starts on only for a moment that
+    be answered before it takes another, and until then Copy link, Share…,
+    and copying from the link field are blocked, so a link never goes out
+    showing a note the sharer just hid. It starts on only for a moment that
     already has a note. Notes and marking the link shared are separate
     requests, and each updates only its own field, so neither undoes the
     other when they overlap. A preview that fails to load says so, with a

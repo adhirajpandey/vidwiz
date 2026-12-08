@@ -197,15 +197,53 @@ describe('notes', () => {
     expect(box().checked).toBe(false);
   });
 
-  it('keeps the notes change when marking shared answers after it with the old setting', async () => {
+  it('sends nothing while a notes change is on its way', async () => {
+    withNativeShare();
     const held = holdUpdates();
     const { user } = setup();
     await ready();
     await user.click(box());
+    const copyButton = screen.getByRole('button', { name: 'Copy link' }) as HTMLButtonElement;
+    const shareButton = screen.getByRole('button', { name: 'Share…' }) as HTMLButtonElement;
+    expect(copyButton.disabled).toBe(true);
+    expect(shareButton.disabled).toBe(true);
+    await user.click(copyButton);
+    await user.click(shareButton);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(nativeShare).not.toHaveBeenCalled();
+    expect(held).toHaveLength(1);
+    await act(async () => held[0].resolve(share({ include_notes: false })));
+    expect(copyButton.disabled).toBe(false);
+    expect(shareButton.disabled).toBe(false);
+    await user.click(copyButton);
+    expect(writeText).toHaveBeenCalledWith(URL);
+  });
+
+  it('blocks copying the link by hand while a notes change is on its way', async () => {
+    writeText.mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
+    const held = holdUpdates();
+    const { user } = setup();
+    await ready();
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
-    const [notesCall, markCall] = held;
-    expect(notesCall.body).toEqual({ include_notes: false });
+    const field = await screen.findByRole('textbox', { name: 'Share link' });
+    await user.click(box());
+    expect(fireEvent.copy(field)).toBe(false);
+    expect(held.map(call => call.body)).toEqual([{ include_notes: false }]);
+    await act(async () => held[0].resolve(share({ include_notes: false })));
+    expect(fireEvent.copy(field)).toBe(true);
+    await waitFor(() => expect(held.map(call => call.body)).toEqual([{ include_notes: false }, { shared: true }]));
+  });
+
+  // Marking shared starts on Copy; the notes box can change before it is answered.
+  it('keeps the notes change when marking shared answers after it with the old setting', async () => {
+    const held = holdUpdates();
+    const { user } = setup();
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    await user.click(box());
+    const [markCall, notesCall] = held;
     expect(markCall.body).toEqual({ shared: true });
+    expect(notesCall.body).toEqual({ include_notes: false });
     await act(async () => notesCall.resolve(share({ include_notes: false })));
     // Read before the notes change landed: notes still on.
     await act(async () => markCall.resolve(share({ include_notes: true, shared_at: '2026-12-09T10:00:00+0530' })));
@@ -217,9 +255,9 @@ describe('notes', () => {
     const held = holdUpdates();
     const { user } = setup();
     await ready();
-    await user.click(box());
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
-    const [notesCall, markCall] = held;
+    await user.click(box());
+    const [markCall, notesCall] = held;
     await act(async () => markCall.resolve(share({ include_notes: true, shared_at: '2026-12-09T10:00:00+0530' })));
     expect(box().checked).toBe(false);
     await act(async () => notesCall.resolve(share({ include_notes: false, shared_at: '2026-12-09T10:00:00+0530' })));
@@ -227,14 +265,14 @@ describe('notes', () => {
     expect(screen.getByText(/^Shared \d+ Dec · opened 3 times$/)).toBeTruthy();
   });
 
-  it('rolls back a failed notes change even when a copy happens meanwhile', async () => {
+  it('rolls back a failed notes change while marking shared overlaps it', async () => {
     const held = holdUpdates();
     const failure = apiError(500);
     const { user } = setup();
     await ready();
-    await user.click(box());
     await user.click(screen.getByRole('button', { name: 'Copy link' }));
-    const [notesCall, markCall] = held;
+    await user.click(box());
+    const [markCall, notesCall] = held;
     await act(async () => markCall.resolve(share({ shared_at: '2026-12-09T10:00:00+0530' })));
     await act(async () => notesCall.reject(failure));
     expect(state.error).toHaveBeenCalledWith(failure, 'Not changed', 'Your notes setting could not be saved.');
