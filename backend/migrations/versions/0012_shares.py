@@ -4,7 +4,14 @@ A share points at its target under a random token. Ending a share sets
 `ended_at`, so its counts survive; the partial unique indexes ignore ended
 rows, so a new link can be made after an old one ends. A deleted moment sets
 `moment_id` to null, and the check constraint requires that share to be ended
-first, so a delete path that forgets to end it fails.
+first.
+
+The app ends shares itself, in the same transaction, so it can count and log
+them. Two triggers end them as well, so a delete that does not (an older app
+version still running against this schema, or a manual delete) still succeeds
+and still ends the link: deleting a moment ends its share, and removing a
+video from a library ends the user's shares of both kinds on it. When the app
+has already ended them, the triggers change nothing.
 
 Revision ID: 0012
 Revises: 0011
@@ -45,9 +52,38 @@ def upgrade() -> None:
             WHERE kind = 'video' AND ended_at IS NULL;
         CREATE INDEX shares_user_live ON shares (user_id, created_at DESC)
             WHERE ended_at IS NULL;
+
+        CREATE FUNCTION shares_end_for_moment() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE shares SET ended_at = now()
+             WHERE kind = 'moment' AND moment_id = OLD.id AND ended_at IS NULL;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER moments_end_shares BEFORE DELETE ON moments
+            FOR EACH ROW EXECUTE FUNCTION shares_end_for_moment();
+
+        CREATE FUNCTION shares_end_for_library_item() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE shares SET ended_at = now()
+             WHERE user_id = OLD.user_id AND video_id = OLD.video_id
+               AND ended_at IS NULL;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER library_items_end_shares BEFORE DELETE ON library_items
+            FOR EACH ROW EXECUTE FUNCTION shares_end_for_library_item();
     """)
 
 
 def downgrade() -> None:
     # Deletes every link and its counts.
-    op.execute("DROP TABLE shares")
+    op.execute("""
+        DROP TRIGGER library_items_end_shares ON library_items;
+        DROP FUNCTION shares_end_for_library_item();
+        DROP TRIGGER moments_end_shares ON moments;
+        DROP FUNCTION shares_end_for_moment();
+        DROP TABLE shares;
+    """)

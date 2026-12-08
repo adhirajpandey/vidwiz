@@ -143,7 +143,12 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   (admin takedown), moment delete (ends the moment's share), and library
   removal (ends the user's shares of both kinds on the video). A deleted moment
   sets the share's `moment_id` to null, and a check constraint requires such a
-  share to be ended, so a delete path that forgets to end it fails. Share
+  share to be ended. Database triggers back this up: deleting a `moments` row
+  ends its share, and deleting a `library_items` row ends the user's shares on
+  that video. So a delete that does not end shares itself (an earlier app
+  version during a rollback, or a manual delete) still succeeds, and the link
+  stays ended if the video is saved again. Shares ended only by a trigger are
+  not logged or counted. Share
   creation, moment delete and library removal lock the library row and then the
   moment, in that order, so a share made during a delete is either ended by it
   or refused with `404`, and a removed video's old link stays ended when the

@@ -8,7 +8,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from prometheus_client import generate_latest
-from sqlalchemy import delete, event, func, inspect, select
+from sqlalchemy import delete, event, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from src import transcripts
@@ -16,6 +16,7 @@ from src.auth import service as auth_service
 from src.config import settings
 from src.credits.models import CreditsLedger
 from src.exceptions import NotFoundError
+from src.library import service as library_service
 from src.library.models import LibraryItem
 from src.moments import service as moments_service
 from src.moments.models import AiStatus, Moment
@@ -78,6 +79,17 @@ async def share_video(client, user, video_id=VIDEO_ID):
     return response.json()
 
 
+def share_triggers(connection) -> set[str]:
+    return set(
+        connection.execute(
+            text(
+                "SELECT tgname FROM pg_trigger "
+                "WHERE tgname IN ('moments_end_shares', 'library_items_end_shares')"
+            )
+        ).scalars()
+    )
+
+
 def test_migration_adds_and_drops_the_shares_table(engine):
     """PostgreSQL DDL is transactional, so the rollback leaves the schema at head."""
     with engine.connect() as connection:
@@ -98,6 +110,14 @@ def test_migration_adds_and_drops_the_shares_table(engine):
             assert not indexes["shares_user_live"]["unique"]
             checks = {check["name"] for check in schema.get_check_constraints("shares")}
             assert "shares_kind_target" in checks
+            assert share_triggers(connection) == {
+                "library_items_end_shares",
+                "moments_end_shares",
+            }
+
+            command.downgrade(config, "0011")
+            assert share_triggers(connection) == set()
+            command.upgrade(config, "head")
         finally:
             transaction.rollback()
 
@@ -724,16 +744,62 @@ async def test_library_removal_ends_shares_of_both_kinds(client, db_session, use
         assert response.status_code == 404
 
 
+# Deletes the way an app version without share code makes them: no share is
+# ended first. The triggers end them.
+
+
 @pytest.mark.asyncio
-async def test_deleting_a_moment_with_a_live_share_fails(client, db_session, user):
+async def test_a_plain_moment_delete_ends_its_share(client, db_session, user):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+
+    db_session.execute(text("DELETE FROM moments WHERE id = :id"), {"id": moment.id})
+
+    row = share_row(db_session, share)
+    assert row.ended_at is not None
+    assert row.moment_id is None
+    response = await client.get(f"/v2/public/shares/{share['token']}")
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_plain_library_removal_ends_shares_for_good(client, db_session, user):
+    moment, _ = capture(db_session, user)
+    moment_share = await share_moment(client, user, moment)
+    video_share = await share_video(client, user)
+    params = {"user_id": user.id, "video_id": VIDEO_ID}
+
+    db_session.execute(
+        text("DELETE FROM moments WHERE user_id = :user_id AND video_id = :video_id"),
+        params,
+    )
+    db_session.execute(
+        text(
+            "DELETE FROM library_items "
+            "WHERE user_id = :user_id AND video_id = :video_id"
+        ),
+        params,
+    )
+    library_service.save_video(db_session, user.id, VIDEO_ID)
+    db_session.commit()
+
+    for share in (moment_share, video_share):
+        assert share_row(db_session, share).ended_at is not None
+        response = await client.get(f"/v2/public/shares/{share['token']}")
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_live_moment_share_needs_its_moment(client, db_session, user):
     moment, _ = capture(db_session, user)
     share = await share_moment(client, user, moment)
 
     with pytest.raises(IntegrityError, match="shares_kind_target"):
         with db_session.begin_nested():
-            db_session.execute(delete(Moment).where(Moment.id == moment.id))
-
-    assert share_row(db_session, share).moment_id == moment.id
+            db_session.execute(
+                text("UPDATE shares SET moment_id = NULL WHERE token = :token"),
+                {"token": share["token"]},
+            )
 
 
 @pytest.mark.asyncio
