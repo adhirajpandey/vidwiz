@@ -6,6 +6,7 @@ finish.
 """
 
 import threading
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -27,6 +28,9 @@ from src.videos.models import Video
 # Ending shares is the statement a delete path runs while holding its locks.
 END_SHARES = "UPDATE shares SET ended_at"
 INSERT_SHARE = "INSERT INTO shares"
+# Seconds a competing request may take to reach a lock before it counts as
+# not blocked.
+LOCK_WAIT_TIMEOUT = 5
 
 
 @pytest.fixture
@@ -73,20 +77,21 @@ def saved(engine):
 def competing(engine, prefix: str, request):
     """Run `request` in a thread just before the block's first `prefix` statement.
 
-    The block's statement waits half a second for it, which shows whether the
-    thread is blocked on a lock the block holds. The outcome is complete once
-    the `with` ends.
+    The block's statement waits until PostgreSQL shows the thread's backend
+    waiting on a lock the block's backend holds, which sets `blocked`. If the
+    thread finishes first, or nothing waits within a few seconds, `blocked` is
+    False and the block goes on. The outcome is complete once the `with` ends.
     """
     outcome: dict = {}
     thread = threading.Thread(target=_record, args=(request, outcome))
 
-    def start(_conn, _cursor, statement, *_):
+    def start(_conn, cursor, statement, *_):
         if "blocked" in outcome or not statement.startswith(prefix):
             return
         outcome["blocked"] = None
+        holder = cursor.connection.get_backend_pid()
         thread.start()
-        thread.join(0.5)
-        outcome["blocked"] = thread.is_alive()
+        outcome["blocked"] = _waits_on(engine, holder, thread)
 
     event.listen(engine, "before_cursor_execute", start)
     try:
@@ -96,6 +101,27 @@ def competing(engine, prefix: str, request):
         if "blocked" in outcome:
             thread.join(10)
     assert "blocked" in outcome, f"no statement started with {prefix!r}"
+
+
+def _waits_on(engine, holder: int, thread: threading.Thread) -> bool:
+    """Poll from another connection until a backend waits on `holder`'s locks."""
+    deadline = time.monotonic() + LOCK_WAIT_TIMEOUT
+    with engine.connect() as connection:
+        while thread.is_alive() and time.monotonic() < deadline:
+            waiting = connection.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
+                    "WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' "
+                    "AND :holder = ANY (pg_blocking_pids(pid)))"
+                ),
+                {"holder": holder},
+            ).scalar_one()
+            connection.rollback()
+            if waiting:
+                return True
+            time.sleep(0.01)
+    return False
 
 
 def _record(request, outcome: dict) -> None:
