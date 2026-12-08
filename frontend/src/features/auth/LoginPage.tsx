@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { authApi, getValidationFieldErrors, normalizeApiError } from '../../api';
 import { useNotify } from '../../hooks/useNotify';
 import { setToken } from '../../lib/authUtils';
@@ -9,6 +9,7 @@ import { documentTitle } from '../../lib/title';
 import Button from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import AuthCard from './AuthCard';
+import { authPath } from './next';
 import { useAfterSignIn } from './useAfterSignIn';
 
 export default function LoginPage() {
@@ -18,6 +19,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const notify = useNotify();
   const done = useAfterSignIn();
+  const [params] = useSearchParams();
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -42,7 +44,7 @@ export default function LoginPage() {
       <AuthCard
         title="Welcome back"
         subtitle="Log in to your library"
-        footer={<>New to VidWiz? <Link to="/signup" className="font-medium underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">Create an account</Link></>}
+        footer={<>New to VidWiz? <Link to={authPath('/signup', params.get('next'))} className="font-medium underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">Create an account</Link></>}
       >
         <form onSubmit={submit} className="space-y-3" noValidate>
           <div className="space-y-1">
