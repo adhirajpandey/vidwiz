@@ -6,6 +6,9 @@
   "observability": {
     "enabled": true
   },
+  "vars": {
+    "API_ORIGIN": "https://api.vidwiz.online"
+  },
   "assets": {
     "directory": "frontend/dist",
     "binding": "ASSETS",
