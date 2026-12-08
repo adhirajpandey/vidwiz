@@ -1,0 +1,152 @@
+"""Share races, with real commits on separate connections.
+
+Each test pauses one request just before a statement while it holds its locks,
+starts the competing request in a thread, checks that it waits, then lets both
+finish.
+"""
+
+import threading
+from contextlib import contextmanager
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import delete, event, select, text
+from sqlalchemy.orm import sessionmaker
+
+from src.auth import service as auth_service
+from src.exceptions import NotFoundError
+from src.library import service as library_service
+from src.library.models import LibraryItem
+from src.moments.models import CaptureSource, Moment
+from src.shares import service as shares_service
+from src.shares.models import Share
+from src.shares.schemas import ShareCreate
+from src.videos.models import Video
+
+# Ending shares is the statement a delete path runs while holding its locks.
+END_SHARES = "UPDATE shares SET ended_at"
+INSERT_SHARE = "INSERT INTO shares"
+
+
+@pytest.fixture
+def saved(engine):
+    """A user with a saved video and one moment on it, committed."""
+    make_session = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    video_id = "lllllllllll"
+    with make_session() as db:
+        owner = auth_service.create_user(
+            db, "share-race@example.com", "Race", "pw123456"
+        )
+        user_id = owner.id
+        db.add(Video(video_id=video_id, title="Locks"))
+        db.flush()
+        db.add(LibraryItem(user_id=user_id, video_id=video_id))
+        moment = Moment(
+            user_id=user_id, video_id=video_id, at_seconds=10, source=CaptureSource.WEB
+        )
+        db.add(moment)
+        db.commit()
+        moment_id = moment.id
+    try:
+        yield SimpleNamespace(
+            session=make_session,
+            user_id=user_id,
+            video_id=video_id,
+            moment_id=moment_id,
+        )
+    finally:
+        with engine.begin() as connection:
+            connection.execute(delete(Share).where(Share.user_id == user_id))
+            connection.execute(delete(Moment).where(Moment.user_id == user_id))
+            connection.execute(
+                delete(LibraryItem).where(LibraryItem.user_id == user_id)
+            )
+            connection.execute(delete(Video).where(Video.video_id == video_id))
+            connection.execute(
+                text("DELETE FROM credits_ledger WHERE user_id = :u"), {"u": user_id}
+            )
+            connection.execute(text("DELETE FROM users WHERE id = :u"), {"u": user_id})
+
+
+@contextmanager
+def competing(engine, prefix: str, request):
+    """Run `request` in a thread just before the block's first `prefix` statement.
+
+    The block's statement waits half a second for it, which shows whether the
+    thread is blocked on a lock the block holds. The outcome is complete once
+    the `with` ends.
+    """
+    outcome: dict = {}
+    thread = threading.Thread(target=_record, args=(request, outcome))
+
+    def start(_conn, _cursor, statement, *_):
+        if "blocked" in outcome or not statement.startswith(prefix):
+            return
+        outcome["blocked"] = None
+        thread.start()
+        thread.join(0.5)
+        outcome["blocked"] = thread.is_alive()
+
+    event.listen(engine, "before_cursor_execute", start)
+    try:
+        yield outcome
+    finally:
+        event.remove(engine, "before_cursor_execute", start)
+        if "blocked" in outcome:
+            thread.join(10)
+    assert "blocked" in outcome, f"no statement started with {prefix!r}"
+
+
+def _record(request, outcome: dict) -> None:
+    try:
+        outcome["value"] = request()
+    except Exception as exc:  # The test checks which error it was.
+        outcome["error"] = exc
+
+
+def create_share(saved, **target):
+    with saved.session() as db:
+        share, created = shares_service.create(db, saved.user_id, ShareCreate(**target))
+        return share.token, created
+
+
+def remove_video(saved):
+    with saved.session() as db:
+        return library_service.remove_video(db, saved.user_id, saved.video_id)
+
+
+def save_video_again(saved):
+    with saved.session() as db:
+        library_service.save_video(db, saved.user_id, saved.video_id)
+        db.commit()
+
+
+def shares_of(saved) -> list[Share]:
+    with saved.session() as db:
+        return list(
+            db.execute(select(Share).where(Share.user_id == saved.user_id)).scalars()
+        )
+
+
+def test_removal_waits_for_a_video_share_being_made_and_ends_it(engine, saved):
+    with competing(engine, INSERT_SHARE, lambda: remove_video(saved)) as removal:
+        token, created = create_share(saved, video_id=saved.video_id)
+
+    assert created is True
+    assert removal == {"blocked": True, "value": True}
+    save_video_again(saved)
+    [share] = shares_of(saved)
+    assert share.ended_at is not None
+    with saved.session() as db, pytest.raises(NotFoundError):
+        shares_service.public_read(db, token, None)
+
+
+def test_a_video_share_made_during_removal_is_refused(engine, saved):
+    create = lambda: create_share(saved, video_id=saved.video_id)  # noqa: E731
+    with competing(engine, END_SHARES, create) as creation:
+        assert remove_video(saved) is True
+
+    assert creation["blocked"] is True
+    assert isinstance(creation["error"], NotFoundError)
+    save_video_again(saved)
+    assert shares_of(saved) == []

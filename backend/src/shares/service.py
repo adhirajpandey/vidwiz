@@ -86,7 +86,9 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
         }
         include_notes = moment.note is not None
     else:
-        if db.get(LibraryItem, (user_id, payload.video_id)) is None:
+        # Locked like remove_video() locks it: a removal running now either
+        # waits and then ends this share, or wins and makes this a 404.
+        if _lock_library_item(db, user_id, payload.video_id) is None:
             raise NotFoundError("Video is not in your library")
         target = {
             "kind": ShareKind.VIDEO,
@@ -97,6 +99,7 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
 
     existing = _find_live(db, user_id, target)
     if existing is not None:
+        db.commit()  # Releases the locks.
         return existing, False
     # One retry, for a token collision.
     for _ in range(2):
@@ -120,8 +123,18 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
             return share, True
         existing = _find_live(db, user_id, target)
         if existing is not None:
+            db.commit()
             return existing, False
     raise RuntimeError("Could not allocate a share token")
+
+
+def _lock_library_item(db: Session, user_id: int, video_id: str) -> LibraryItem | None:
+    """Lock the library row; share creation and library removal both take it."""
+    return db.execute(
+        select(LibraryItem)
+        .where(LibraryItem.user_id == user_id, LibraryItem.video_id == video_id)
+        .with_for_update()
+    ).scalar_one_or_none()
 
 
 def _find_live(db: Session, user_id: int, target: dict) -> Share | None:

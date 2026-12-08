@@ -38,7 +38,13 @@ def remove_video(db: Session, user_id: int, video_id: str) -> bool:
     stay. So does the credits ledger entry, which keeps a paid chat unlocked if
     the user saves the video again.
     """
-    item = db.get(LibraryItem, (user_id, video_id))
+    # Share creation locks this row too, so a share made during the removal is
+    # either ended below or refused once the row is gone.
+    item = db.execute(
+        select(LibraryItem)
+        .where(LibraryItem.user_id == user_id, LibraryItem.video_id == video_id)
+        .with_for_update()
+    ).scalar_one_or_none()
     if item is None:
         return False
     logger.debug("Removing video", extra={"user_id": user_id, "video_id": video_id})
