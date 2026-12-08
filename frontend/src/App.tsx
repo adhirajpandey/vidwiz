@@ -10,7 +10,7 @@ import LandingPage from './features/landing/LandingPage';
 const LibraryPage = lazy(() => import('./features/library/LibraryPage'));
 const SearchPage = lazy(() => import('./features/search/SearchPage'));
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage'));
-const SharePage = lazy(() => import('./features/share/SharePage'));
+const SharePage = lazy(() => import('./features/share-target/SharePage'));
 import PrivacyPolicyPage from './features/landing/PrivacyPolicyPage';
 import SupportPage from './features/landing/SupportPage';
 import Seo from './components/Seo';

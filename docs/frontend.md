@@ -20,8 +20,8 @@ Workers.
   the command palette, and the query client.
 - `src/features/<area>/`: pages and their components and queries:
   `home`, `library`, `search`, `video`, `ask`, `moments`, `chat`, `settings`,
-  `auth`, `landing`, `share`. Pure helpers live in their own `.ts` files so
-  component files only export components.
+  `auth`, `landing`, `share-target` (the PWA share target). Pure helpers live
+  in their own `.ts` files so component files only export components.
 - `src/components/ui/`: small primitives (Button, Input, Tabs, Dialog, Menu,
   TimeChip, Thumbnail, EmptyState, ErrorState, Spinner, Toast).
 - `src/components/wiz/`: the chat thread, Markdown rendering with citations,

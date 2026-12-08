@@ -6,7 +6,7 @@ import { citedVideoIds } from './ask/citations';
 import { groupFeed } from './home/groupFeed';
 import { resultLink } from './search/resultLink';
 import { phoneCaptureExample } from './settings/phoneCapture';
-import { sharedVideoId } from './share/sharedVideoId';
+import { sharedVideoId } from './share-target/sharedVideoId';
 import { activeSegment } from './video/activeSegment';
 
 function moment(id: number, videoId: string | null, createdAt: string): FeedMoment {
