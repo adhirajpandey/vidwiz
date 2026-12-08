@@ -1,6 +1,7 @@
 import logging
 import re
 import secrets
+from datetime import timedelta
 
 from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 from src.auth.models import User
 from src.exceptions import ConflictError, ErrorCode, NotFoundError
 from src.library.models import LibraryItem
+from src.logging import log_event
+from src.metrics import record_share_event
 from src.moments.models import AiStatus, Moment, ResolveStatus
 from src.shares import preview
 from src.shares.models import Share, ShareKind
@@ -31,6 +34,8 @@ TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 LIST_LIMIT = 1000
 # Moments listed on a video share, in video order.
 VIDEO_MOMENTS_LIMIT = 200
+# A save by an account this new counts as a new recipient.
+NEW_ACCOUNT_WINDOW = timedelta(hours=24)
 
 
 def valid_token(token: str) -> bool:
@@ -113,7 +118,9 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
         ).scalar_one_or_none()
         if share_id is not None:
             db.commit()
-            return db.get(Share, share_id), True
+            share = db.get(Share, share_id)
+            _log_change("created", share.id, share.user_id, share.kind, share.video_id)
+            return share, True
         existing = _find_live(db, user_id, target)
         if existing is not None:
             return existing, False
@@ -188,38 +195,48 @@ def count_save(db: Session, share: Share) -> None:
 def update_share(db: Session, share: Share, payload: ShareUpdate) -> Share:
     if payload.include_notes is not None:
         share.include_notes = payload.include_notes
+    marked = None
     if payload.shared:
         # Only the first copy or share sets the time.
-        db.execute(
+        marked = db.execute(
             update(Share)
             .where(Share.id == share.id, Share.shared_at.is_(None))
             .values(shared_at=func.now())
-        )
+            .returning(Share.id)
+            .execution_options(synchronize_session=False)
+        ).scalar_one_or_none()
     db.commit()
     db.refresh(share)
+    if marked is not None:
+        _log_change("shared", share.id, share.user_id, share.kind, share.video_id)
     return share
 
 
 def stop(db: Session, user_id: int, token: str) -> None:
     """The owner ends their link for good. A later share makes a new one."""
-    if not valid_token(token) or not _end(
-        db, Share.token == token, Share.user_id == user_id, is_live()
-    ):
+    ended = []
+    if valid_token(token):
+        ended = _end(db, Share.token == token, Share.user_id == user_id, is_live())
+    if not ended:
         raise NotFoundError("Share not found")
     db.commit()
+    record_ended(ended, "stopped")
 
 
 def take_down(db: Session, token: str) -> None:
     """An admin ends a link reported for abuse."""
-    if not valid_token(token) or not _end(db, Share.token == token):
+    ended = _end(db, Share.token == token) if valid_token(token) else []
+    if not ended:
         raise NotFoundError("Share not found")
     db.commit()
+    record_ended(ended, "taken_down")
 
 
 def end_moment_share(db: Session, moment_id: int) -> list:
     """End a moment's share before the moment is deleted, in the same transaction.
 
-    Without this, the delete fails on the shares check constraint.
+    Without this, the delete fails on the shares check constraint. Pass the
+    result to `record_ended` after the commit.
     """
     return _end(db, Share.kind == ShareKind.MOMENT, Share.moment_id == moment_id)
 
@@ -227,6 +244,42 @@ def end_moment_share(db: Session, moment_id: int) -> list:
 def end_video_shares(db: Session, user_id: int, video_id: str) -> list:
     """End the user's shares of both kinds on a video leaving their library."""
     return _end(db, Share.user_id == user_id, Share.video_id == video_id)
+
+
+def record_ended(ended: list, reason: str) -> None:
+    """Log and count shares ended by a committed change."""
+    for share_id, user_id, kind, video_id in ended:
+        _log_change("ended", share_id, user_id, kind, video_id, reason=reason)
+
+
+def _log_change(
+    event: str,
+    share_id: int,
+    user_id: int,
+    kind: ShareKind,
+    video_id: str,
+    **fields,
+) -> None:
+    """One INFO line per created, shared or ended link. Never the token."""
+    log_event(
+        f"share.{event}",
+        user_id=user_id,
+        share_id=share_id,
+        kind=kind.value,
+        video_id=video_id,
+        **fields,
+    )
+    record_share_event(kind.value, event)
+
+
+def record_saved(db: Session, share: Share, user_id: int) -> None:
+    """Count a committed save, and whether the saver's account is new."""
+    is_new = db.execute(
+        select(User.created_at >= func.now() - NEW_ACCOUNT_WINDOW).where(
+            User.id == user_id
+        )
+    ).scalar_one()
+    record_share_event(share.kind.value, "saved", "new" if is_new else "existing")
 
 
 def _end(db: Session, *conditions) -> list:
@@ -257,6 +310,8 @@ def public_read(db: Session, token: str, viewer_id: int | None) -> PublicShareRe
             .where(Share.token == token, is_live())
         ).first()
     if row is None:
+        if valid_token(token):
+            _count_not_found(db, token)
         raise NotFoundError("Share not found")
     share, owner_name, video = row
 
@@ -305,6 +360,18 @@ def public_read(db: Session, token: str, viewer_id: int | None) -> PublicShareRe
     )
 
 
+def _count_not_found(db: Session, token: str) -> None:
+    """Count reads of links that existed but are no longer live.
+
+    Unknown tokens have no kind, so they are not counted.
+    """
+    kind = db.execute(
+        select(Share.kind).where(Share.token == token)
+    ).scalar_one_or_none()
+    if kind is not None:
+        record_share_event(kind.value, "not_found")
+
+
 def _channel(video: Video) -> str | None:
     uploader = (video.video_metadata or {}).get("uploader")
     if isinstance(uploader, str) and uploader.strip():
@@ -322,11 +389,12 @@ def count_view(db: Session, token: str, viewer_id: int | None) -> None:
         update(Share)
         .where(*live, *not_owner)
         .values(view_count=Share.view_count + 1)
-        .returning(Share.id)
+        .returning(Share.kind)
         .execution_options(synchronize_session=False)
     ).scalar_one_or_none()
     if counted is not None:
         db.commit()
+        record_share_event(counted.value, "viewed")
         return
     # Nothing counted: the owner's own visit, or the share is not live.
     if db.execute(select(Share.id).where(*live)).scalar_one_or_none() is None:

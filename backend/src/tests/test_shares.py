@@ -1,3 +1,4 @@
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -6,6 +7,7 @@ import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
+from prometheus_client import generate_latest
 from sqlalchemy import delete, event, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
@@ -815,3 +817,108 @@ async def test_admin_takes_down_a_link(client, db_session, user):
     assert malformed.status_code == 404
     public = await client.get(f"/v2/public/shares/{share['token']}")
     assert public.status_code == 404
+
+
+def share_event_count(app, kind, event, recipient="none"):
+    return app.state.metrics.share_events.labels(kind, event, recipient)._value.get()
+
+
+def test_share_event_series_start_at_zero(app):
+    output = generate_latest(app.state.metrics.registry).decode()
+
+    assert (
+        'vidwiz_share_events_total{event="saved",kind="moment",recipient="new"} 0.0'
+        in output
+    )
+    assert (
+        'vidwiz_share_events_total{event="not_found",kind="video",recipient="none"} 0.0'
+        in output
+    )
+    app.state.metrics.share_event("moment", "saved", "none")
+    app.state.metrics.share_event("moment", "unknown")
+    assert share_event_count(app, "moment", "saved", "new") == 0
+
+
+@pytest.mark.asyncio
+async def test_share_events_and_logs_follow_the_lifecycle(
+    app, client, db_session, user, other, caplog
+):
+    other.created_at = datetime.now(timezone.utc) - timedelta(days=3)
+    db_session.flush()
+    newcomer = auth_service.create_user(
+        db_session, "new@example.com", "New Person", "pw123456"
+    )
+    moment, _ = capture(db_session, user)
+    url_for = "/v2/public/shares/{}".format
+
+    with caplog.at_level(logging.INFO):
+        share = await share_moment(client, user, moment)
+        await share_moment(client, user, moment)
+        token = share["token"]
+        for _ in range(2):
+            await client.patch(
+                f"/v2/shares/{token}", headers=auth_headers(user), json={"shared": True}
+            )
+        await client.post(f"{url_for(token)}/views")
+        await client.post(f"{url_for(token)}/views", headers=auth_headers(user))
+        await client.post(f"/v2/shares/{token}/save", headers=auth_headers(other))
+        await client.post(f"/v2/shares/{token}/save", headers=auth_headers(newcomer))
+        await client.delete(f"/v2/shares/{token}", headers=auth_headers(user))
+        await client.get(url_for(token))
+        await client.get(url_for("abcdefghijk"))
+        video_share = await share_video(client, user)
+        await client.delete(f"/v2/library/{VIDEO_ID}", headers=auth_headers(user))
+
+    assert share_event_count(app, "moment", "created") == 1
+    assert share_event_count(app, "moment", "shared") == 1
+    assert share_event_count(app, "moment", "viewed") == 1
+    assert share_event_count(app, "moment", "saved", "existing") == 1
+    assert share_event_count(app, "moment", "saved", "new") == 1
+    assert share_event_count(app, "moment", "ended") == 1
+    assert share_event_count(app, "moment", "not_found") == 1
+    assert share_event_count(app, "video", "created") == 1
+    assert share_event_count(app, "video", "ended") == 1
+    assert share_event_count(app, "video", "not_found") == 0
+
+    events = [
+        record
+        for record in caplog.records
+        if getattr(record, "event", "").startswith("share.")
+    ]
+    assert [(record.event, record.kind) for record in events] == [
+        ("share.created", "moment"),
+        ("share.shared", "moment"),
+        ("share.ended", "moment"),
+        ("share.created", "video"),
+        ("share.ended", "video"),
+    ]
+    assert [record.reason for record in events if record.event == "share.ended"] == [
+        "stopped",
+        "video_removed",
+    ]
+    first = events[0]
+    assert (first.user_id, first.video_id) == (user.id, VIDEO_ID)
+    assert first.share_id == _share_id(db_session, share)
+    for record in events:
+        assert share["token"] not in record.getMessage()
+        assert video_share["token"] not in record.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_moment_delete_logs_the_ended_share(
+    app, client, db_session, user, caplog
+):
+    moment, _ = capture(db_session, user)
+    await share_moment(client, user, moment)
+
+    with caplog.at_level(logging.INFO):
+        await client.delete(f"/v2/moments/{moment.id}", headers=auth_headers(user))
+        await client.delete("/v2/internal/shares/abcdefghijk", headers=admin_headers())
+
+    [ended] = [
+        record
+        for record in caplog.records
+        if getattr(record, "event", None) == "share.ended"
+    ]
+    assert ended.reason == "moment_deleted"
+    assert share_event_count(app, "moment", "ended") == 1

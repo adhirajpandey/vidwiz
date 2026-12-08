@@ -146,6 +146,7 @@ def save_share(
 ) -> ShareSaved:
     share = shares_service.get_saveable(db, user_id, token)
     moment, merged = moments_service.save_from_share(db, user_id, share)
+    shares_service.record_saved(db, share, user_id)
     if moment is None:
         response.status_code = status.HTTP_200_OK
         return VideoShareSaved(video_id=share.video_id)

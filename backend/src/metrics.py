@@ -166,6 +166,21 @@ EVENT_SERIES.update(
     }
 )
 
+# Share links. `recipient` says whether a save came from an account made in the
+# last 24 hours; every other event has `none`. Tokens are never labels.
+SHARE_KINDS = ("moment", "video")
+SHARE_EVENTS = ("created", "shared", "ended", "viewed", "saved", "not_found")
+SHARE_EVENT_SERIES = {
+    (kind, event, "none")
+    for kind in SHARE_KINDS
+    for event in SHARE_EVENTS
+    if event != "saved"
+} | {
+    (kind, "saved", recipient)
+    for kind in SHARE_KINDS
+    for recipient in ("new", "existing")
+}
+
 
 class Metrics:
     """One registry per app instance so repeated app factories stay test-safe."""
@@ -195,6 +210,14 @@ class Metrics:
         )
         for labels in EVENT_SERIES:
             self.events.labels(*labels)
+        self.share_events = Counter(
+            "vidwiz_share_events_total",
+            "Share link events.",
+            ("kind", "event", "recipient"),
+            registry=self.registry,
+        )
+        for labels in SHARE_EVENT_SERIES:
+            self.share_events.labels(*labels)
         self.wiz_duration = Histogram(
             "vidwiz_wiz_stream_duration_seconds",
             "End-to-end Wiz response stream duration.",
@@ -290,6 +313,11 @@ class Metrics:
             self.events.labels(workflow, event, reason).inc(amount)
             if (workflow, event) == ("ai_moment", "ai_ready"):
                 self._ai_success_at = time.time()
+
+    def share_event(self, kind: str, event: str, recipient: str = "none") -> None:
+        # Unknown combinations are dropped, keeping label cardinality bounded.
+        if (kind, event, recipient) in SHARE_EVENT_SERIES:
+            self.share_events.labels(kind, event, recipient).inc()
 
     def helper_polled(self, workflow: str) -> None:
         if workflow in HELPER_WORKFLOWS:
@@ -510,6 +538,12 @@ def record_workflow_event(
     metrics = _current.get()
     if metrics is not None:
         metrics.event(workflow, event, reason, amount)
+
+
+def record_share_event(kind: str, event: str, recipient: str = "none") -> None:
+    metrics = _current.get()
+    if metrics is not None:
+        metrics.share_event(kind, event, recipient)
 
 
 def record_helper_poll(workflow: str) -> None:

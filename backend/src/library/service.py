@@ -64,7 +64,7 @@ def remove_video(db: Session, user_id: int, video_id: str) -> bool:
         .where(Conversation.id.in_(conversation_ids))
         .execution_options(synchronize_session=False)
     )
-    shares_service.end_video_shares(db, user_id, video_id)
+    ended_shares = shares_service.end_video_shares(db, user_id, video_id)
     db.execute(
         delete(Moment)
         .where(Moment.user_id == user_id, Moment.video_id == video_id)
@@ -72,6 +72,7 @@ def remove_video(db: Session, user_id: int, video_id: str) -> bool:
     )
     db.delete(item)
     db.commit()
+    shares_service.record_ended(ended_shares, "video_removed")
     return True
 
 
