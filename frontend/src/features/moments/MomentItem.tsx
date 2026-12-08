@@ -47,7 +47,11 @@ export default function MomentItem({ moment, onSeek, arrivedAt, showQuote = true
   const deleteButton = useRef<HTMLButtonElement>(null);
   const noteInput = useRef<HTMLTextAreaElement>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const share = useShares().moments.get(moment.id);
+  const shares = useShares();
+  // The mark is for this moment's own link; the note is public through either link.
+  const share = shares.moments.get(moment.id);
+  const videoShare = moment.video_id ? shares.videos.get(moment.video_id) : undefined;
+  const notePublic = Boolean(share?.include_notes || videoShare?.include_notes);
   const [sharing, setSharing] = useState(false);
   // The sheet hands focus back to what opened it: the menu, or the link mark while it is still there.
   const sheetOpener = useRef<HTMLButtonElement | null>(null);
@@ -141,7 +145,7 @@ export default function MomentItem({ moment, onSeek, arrivedAt, showQuote = true
                   if (event.key === 'Escape') { event.preventDefault(); stopEditing(); }
                 }}
               />
-              {share?.include_notes && (
+              {notePublic && (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Link2 className="size-3.5" />Shown on your shared link.</p>
               )}
               <div className="flex gap-2">

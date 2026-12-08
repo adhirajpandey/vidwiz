@@ -143,6 +143,48 @@ describe('sharing', () => {
     expect(screen.queryByText('Shown on your shared link.')).toBeNull();
   });
 
+  // Both moments in `setup` are on video aaaaaaaaaaa.
+  const momentLink = (include_notes: boolean) => shared({ include_notes });
+  const videoLink = (include_notes: boolean) => shared({ token: 'VVV_12-xYz9', kind: 'video', moment_id: null, include_notes });
+  it.each([
+    ['a video link with notes only', [videoLink(true)], true, 0],
+    ['both links with notes', [momentLink(true), videoLink(true)], true, 1],
+    ['the moment link stopped, the video link left', [videoLink(true)], true, 0],
+    ['the video link stopped, the moment link left', [momentLink(true)], true, 1],
+    ['a video link without notes', [videoLink(false)], false, 0],
+    ['a moment link without notes and a video link with them', [momentLink(false), videoLink(true)], true, 1],
+  ] as const)('with %s, warns in the note editor as the links say', async (_case, items, warned, marks) => {
+    let loaded!: () => void;
+    const listed = new Promise<void>(resolve => { loaded = resolve; });
+    vi.mocked(sharesApi.list).mockImplementation(async () => { loaded(); return { items: [...items] }; });
+    const user = setup();
+    await act(async () => listed);
+    await user.click(screen.getAllByRole('button', { name: 'Moment actions' })[0]);
+    await user.click(screen.getByRole('menuitem', { name: 'Edit note' }));
+    await waitFor(() => expect(Boolean(screen.queryByText('Shown on your shared link.'))).toBe(warned));
+    // The mark stays on the moment's own link.
+    expect(screen.queryAllByRole('button', { name: /Manage link$/ })).toHaveLength(marks);
+  });
+
+  it('drops the hint once both links are stopped', async () => {
+    vi.mocked(sharesApi.list).mockResolvedValue({ items: [momentLink(true), videoLink(true)] });
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={client}><TooltipProvider><MemoryRouter><ul>
+      <MomentItem moment={{ id: 1, video_id: 'aaaaaaaaaaa', at_seconds: 10, note: 'Note 1', ai_status: 'not_requested', resolve_status: 'resolved' } as MomentRead} />
+    </ul></MemoryRouter></TooltipProvider></QueryClientProvider>);
+    await screen.findByRole('button', { name: /Manage link$/ });
+    await user.click(screen.getByRole('button', { name: 'Moment actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Edit note' }));
+    expect(screen.getByText('Shown on your shared link.')).toBeTruthy();
+    for (const [items, warned] of [[[videoLink(true)], true], [[], false]] as const) {
+      vi.mocked(sharesApi.list).mockResolvedValue({ items: [...items] });
+      // Waits for the new list, so the check sees it.
+      await act(async () => client.refetchQueries({ queryKey: ['shares', 'list'] }));
+      expect(Boolean(screen.queryByText('Shown on your shared link.'))).toBe(warned);
+    }
+  });
+
   it('shows no mark or hint for a moment that is not shared', async () => {
     vi.mocked(sharesApi.list).mockResolvedValue({ items: [] });
     const user = setup();

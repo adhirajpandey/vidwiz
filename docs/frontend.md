@@ -280,8 +280,9 @@ Workers.
     `409 MOMENT_UNRESOLVED` and says so.
   - `useShares` lists the live links that were copied or sent. Shared moments
     and Library rows show a link mark beside their menu. Its hint gives the
-    open count, and it opens the sheet. While a shared moment's note is included, its note
-    editor says "Shown on your shared link." Every share change, moment
+    open count, and it opens the sheet. While a moment's note is public, through its own
+    link or its video's link with notes included, its note editor says
+    "Shown on your shared link." Every share change, moment
     delete, and library delete refreshes the list and cached public reads.
   - Closing the sheet returns focus to what opened it: the menu, the link
     mark, the title's Share button, or Manage.
