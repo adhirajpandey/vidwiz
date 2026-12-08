@@ -51,6 +51,7 @@ from src.internal import models as internal_models  # noqa: E402,F401
 from src.moments import models as moments_models  # noqa: E402,F401
 from src.library import models as library_models  # noqa: E402,F401
 from src.payments import models as payments_models  # noqa: E402,F401
+from src.shares import models as shares_models  # noqa: E402,F401
 from src.videos import models as video_models  # noqa: E402,F401
 from src import database  # noqa: E402
 from src.database import get_db  # noqa: E402
