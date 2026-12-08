@@ -1,4 +1,3 @@
-import logging
 import re
 import secrets
 from datetime import timedelta
@@ -26,8 +25,6 @@ from src.shares.schemas import (
 )
 from src.videos.models import OverviewStatus, Video
 from src.videos.utils import video_duration
-
-logger = logging.getLogger(__name__)
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 # Link marks need every shared row; nobody has anywhere near this many.
