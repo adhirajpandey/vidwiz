@@ -8,9 +8,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from prometheus_client import generate_latest
-from sqlalchemy import delete, event, func, inspect, select, text
+from sqlalchemy import delete, event, func, inspect, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import sessionmaker
 
 from src import transcripts
 from src.auth import service as auth_service
@@ -19,7 +18,7 @@ from src.credits.models import CreditsLedger
 from src.exceptions import NotFoundError
 from src.library.models import LibraryItem
 from src.moments import service as moments_service
-from src.moments.models import AiStatus, CaptureSource, Moment
+from src.moments.models import AiStatus, Moment
 from src.shares import service as shares_service
 from src.shares.models import Share
 from src.shares.schemas import ShareCreate
@@ -309,66 +308,6 @@ async def test_list_returns_live_shared_links_newest_first(
 
 def _share_id(db_session, share: dict) -> int:
     return db_session.scalar(select(Share.id).where(Share.token == share["token"]))
-
-
-def test_concurrent_creates_resolve_to_one_live_share(engine):
-    """Uses real commits: the race needs a second connection's committed row."""
-    make_session = sessionmaker(bind=engine, autocommit=False, autoflush=False)
-    video_id = "rrrrrrrrrrr"
-    with make_session() as db:
-        owner = auth_service.create_user(
-            db, "share-race@example.com", "Race", "pw123456"
-        )
-        user_id = owner.id
-        db.add(Video(video_id=video_id, title="Race"))
-        db.flush()
-        db.add(LibraryItem(user_id=user_id, video_id=video_id))
-        moment = Moment(
-            user_id=user_id, video_id=video_id, at_seconds=10, source=CaptureSource.WEB
-        )
-        db.add(moment)
-        db.commit()
-        moment_id = moment.id
-
-    first = []
-
-    def create_first(_conn, _cursor, statement, *_):
-        if first or not statement.startswith("INSERT INTO shares"):
-            return
-        first.append(None)
-        with make_session() as other:
-            share, created = shares_service.create(
-                other, user_id, ShareCreate(moment_id=moment_id)
-            )
-            first[0] = (share.token, created)
-
-    event.listen(engine, "before_cursor_execute", create_first)
-    try:
-        with make_session() as db:
-            share, created = shares_service.create(
-                db, user_id, ShareCreate(moment_id=moment_id)
-            )
-            token = share.token
-        assert first == [(token, True)]
-        assert created is False
-        with make_session() as db:
-            count = db.scalar(
-                select(func.count()).select_from(Share).where(Share.user_id == user_id)
-            )
-        assert count == 1
-    finally:
-        event.remove(engine, "before_cursor_execute", create_first)
-        with engine.begin() as connection:
-            connection.execute(delete(Share).where(Share.user_id == user_id))
-            connection.execute(delete(Moment).where(Moment.user_id == user_id))
-            connection.execute(
-                delete(LibraryItem).where(LibraryItem.user_id == user_id)
-            )
-            connection.execute(delete(Video).where(Video.video_id == video_id))
-            connection.execute(
-                text("DELETE FROM credits_ledger WHERE user_id = :u"), {"u": user_id}
-            )
-            connection.execute(text("DELETE FROM users WHERE id = :u"), {"u": user_id})
 
 
 PUBLIC_KEYS = {

@@ -72,13 +72,12 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
                 Moment.id == payload.moment_id, Moment.user_id == user_id
             )
         ).scalar_one_or_none()
-        if moment is None:
-            raise NotFoundError("Moment not found")
-        if moment.resolve_status != ResolveStatus.RESOLVED or moment.video_id is None:
-            raise ConflictError(
-                "This moment's video is not resolved yet",
-                code=ErrorCode.MOMENT_UNRESOLVED,
-            )
+        _check_shareable(moment, None)
+        video_id = moment.video_id
+        # A delete running now either waits and then ends this share, or wins
+        # and makes this a 404.
+        moment = lock_moment(db, user_id, moment.id, video_id)
+        _check_shareable(moment, video_id)
         target = {
             "kind": ShareKind.MOMENT,
             "moment_id": moment.id,
@@ -128,8 +127,47 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
     raise RuntimeError("Could not allocate a share token")
 
 
+def _check_shareable(moment: Moment | None, video_id: str | None) -> None:
+    """404 for a missing moment, 409 for one not on a video yet.
+
+    `video_id` is the video it had when first read; a moment that moved since
+    counts as unresolved.
+    """
+    if moment is None:
+        raise NotFoundError("Moment not found")
+    resolved = moment.resolve_status == ResolveStatus.RESOLVED
+    if (
+        not resolved
+        or moment.video_id is None
+        or video_id not in {None, moment.video_id}
+    ):
+        raise ConflictError(
+            "This moment's video is not resolved yet",
+            code=ErrorCode.MOMENT_UNRESOLVED,
+        )
+
+
+def lock_moment(
+    db: Session, user_id: int, moment_id: int, video_id: str | None
+) -> Moment | None:
+    """Lock a moment and, first, its library row.
+
+    Share creation, moment deletion and library removal all lock in this order,
+    library row then moment, so they wait for each other and never deadlock.
+    None when the moment is gone.
+    """
+    if video_id is not None:
+        _lock_library_item(db, user_id, video_id)
+    return db.execute(
+        select(Moment)
+        .where(Moment.id == moment_id, Moment.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
 def _lock_library_item(db: Session, user_id: int, video_id: str) -> LibraryItem | None:
-    """Lock the library row; share creation and library removal both take it."""
+    """Lock the library row, which share creation and every delete path take first."""
     return db.execute(
         select(LibraryItem)
         .where(LibraryItem.user_id == user_id, LibraryItem.video_id == video_id)

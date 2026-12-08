@@ -17,6 +17,7 @@ from src.auth import service as auth_service
 from src.exceptions import NotFoundError
 from src.library import service as library_service
 from src.library.models import LibraryItem
+from src.moments import service as moments_service
 from src.moments.models import CaptureSource, Moment
 from src.shares import service as shares_service
 from src.shares.models import Share
@@ -115,6 +116,11 @@ def remove_video(saved):
         return library_service.remove_video(db, saved.user_id, saved.video_id)
 
 
+def delete_moment(saved):
+    with saved.session() as db:
+        moments_service.delete(db, db.get(Moment, saved.moment_id))
+
+
 def save_video_again(saved):
     with saved.session() as db:
         library_service.save_video(db, saved.user_id, saved.video_id)
@@ -150,3 +156,82 @@ def test_a_video_share_made_during_removal_is_refused(engine, saved):
     assert isinstance(creation["error"], NotFoundError)
     save_video_again(saved)
     assert shares_of(saved) == []
+
+
+def test_moment_delete_waits_for_a_share_being_made_and_ends_it(engine, saved):
+    with competing(engine, INSERT_SHARE, lambda: delete_moment(saved)) as deletion:
+        token, created = create_share(saved, moment_id=saved.moment_id)
+
+    assert created is True
+    assert deletion == {"blocked": True, "value": None}
+    [share] = shares_of(saved)
+    assert share.ended_at is not None and share.moment_id is None
+    with saved.session() as db, pytest.raises(NotFoundError):
+        shares_service.public_read(db, token, None)
+
+
+def test_a_moment_share_made_during_its_delete_is_refused(engine, saved):
+    create = lambda: create_share(saved, moment_id=saved.moment_id)  # noqa: E731
+    with competing(engine, END_SHARES, create) as creation:
+        delete_moment(saved)
+
+    assert creation["blocked"] is True
+    assert isinstance(creation["error"], NotFoundError)
+    assert shares_of(saved) == []
+
+
+def test_removal_waits_for_a_moment_share_being_made_and_ends_it(engine, saved):
+    with competing(engine, INSERT_SHARE, lambda: remove_video(saved)) as removal:
+        token, created = create_share(saved, moment_id=saved.moment_id)
+
+    assert created is True
+    assert removal == {"blocked": True, "value": True}
+    [share] = shares_of(saved)
+    assert share.ended_at is not None
+    with saved.session() as db, pytest.raises(NotFoundError):
+        shares_service.public_read(db, token, None)
+
+
+def test_a_moment_share_made_during_removal_is_refused(engine, saved):
+    create = lambda: create_share(saved, moment_id=saved.moment_id)  # noqa: E731
+    with competing(engine, END_SHARES, create) as creation:
+        assert remove_video(saved) is True
+
+    assert creation["blocked"] is True
+    assert isinstance(creation["error"], NotFoundError)
+    assert shares_of(saved) == []
+
+
+def test_concurrent_creates_resolve_to_one_live_share(engine, saved):
+    second = lambda: create_share(saved, moment_id=saved.moment_id)  # noqa: E731
+    with competing(engine, INSERT_SHARE, second) as other:
+        token, created = create_share(saved, moment_id=saved.moment_id)
+
+    assert created is True
+    assert other == {"blocked": True, "value": (token, False)}
+    assert len(shares_of(saved)) == 1
+
+
+def test_create_returns_the_live_share_a_conflicting_insert_made(engine, saved):
+    """The partial unique index is the backstop if a share appears unlocked."""
+
+    fired = []
+
+    def insert_first(_conn, cursor, statement, *_):
+        if fired or not statement.startswith(INSERT_SHARE):
+            return
+        fired.append(True)
+        cursor.execute(
+            "INSERT INTO shares (token, user_id, kind, moment_id, video_id, "
+            "include_notes) VALUES ('winnertoken', %s, 'moment', %s, %s, false)",
+            (saved.user_id, saved.moment_id, saved.video_id),
+        )
+
+    event.listen(engine, "before_cursor_execute", insert_first)
+    try:
+        token, created = create_share(saved, moment_id=saved.moment_id)
+    finally:
+        event.remove(engine, "before_cursor_execute", insert_first)
+
+    assert (token, created) == ("winnertoken", False)
+    assert len(shares_of(saved)) == 1
