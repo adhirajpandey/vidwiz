@@ -1,0 +1,88 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import AfterValidator
+from sqlalchemy.orm import Session
+
+from src.auth.dependencies import get_current_user_id
+from src.database import get_db
+from src.exceptions import BadRequestError
+from src.shares import service as shares_service
+from src.shares.schemas import ShareCreate, ShareList, ShareRead, ShareUpdate
+from src.videos.utils import normalize_youtube_video_id
+
+router = APIRouter(prefix="/v2", tags=["Shares"])
+
+
+@router.post(
+    "/shares",
+    response_model=ShareRead,
+    status_code=status.HTTP_201_CREATED,
+    description=(
+        "Get or create the link for one of your moments or a video in your "
+        "library. Returns 201 when created and 200 with the existing live link, "
+        "unchanged. Sharing is free."
+    ),
+)
+def create_share(
+    payload: ShareCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> ShareRead:
+    share, created = shares_service.create(db, user_id, payload)
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return ShareRead.model_validate(share)
+
+
+@router.get(
+    "/shares",
+    response_model=ShareList,
+    description="Your live links that were copied or sent, newest first.",
+)
+def list_shares(
+    video_id: Annotated[
+        str | None,
+        AfterValidator(normalize_youtube_video_id),
+        Query(description="Only links on this video"),
+    ] = None,
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> ShareList:
+    shares = shares_service.list_shared(db, user_id, video_id)
+    return ShareList(items=[ShareRead.model_validate(share) for share in shares])
+
+
+@router.patch(
+    "/shares/{token}",
+    response_model=ShareRead,
+    description=(
+        "Include or hide notes, or mark the link as copied or sent "
+        "(`shared: true`, which only the first time records)."
+    ),
+)
+def update_share(
+    token: str,
+    payload: ShareUpdate,
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> ShareRead:
+    if not payload.model_fields_set:
+        raise BadRequestError("No fields provided for update")
+    share = shares_service.get_owned(db, user_id, token)
+    return ShareRead.model_validate(shares_service.update_share(db, share, payload))
+
+
+@router.delete(
+    "/shares/{token}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description="Stop sharing. The link ends for good.",
+)
+def stop_share(
+    token: str,
+    db: Session = Depends(get_db),
+    user_id: int = Depends(get_current_user_id),
+) -> Response:
+    shares_service.stop(db, user_id, token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
