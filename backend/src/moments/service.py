@@ -359,17 +359,24 @@ def save_from_share(
     of it is returned as merged, with nothing appended. A video share saves only
     the video and returns no moment.
     """
-    prepare_video(db, share.video_id)
-    library_service.save_video(db, user_id, share.video_id)
+    video_id = share.video_id
+    at_seconds = None
+    # Read before anything commits: the owner may delete the moment meanwhile.
+    if share.kind == ShareKind.MOMENT:
+        at_seconds = db.execute(
+            select(Moment.at_seconds).where(Moment.id == share.moment_id)
+        ).scalar_one_or_none()
+        if at_seconds is None:
+            raise NotFoundError("Share not found")
+
+    prepare_video(db, video_id)
+    library_service.save_video(db, user_id, video_id)
     shares_service.count_save(db, share)
-    if share.kind == ShareKind.VIDEO:
+    if at_seconds is None:
         db.commit()
         return None, False
 
-    at_seconds = db.execute(
-        select(Moment.at_seconds).where(Moment.id == share.moment_id)
-    ).scalar_one()
-    existing = _find_nearby(db, user_id, share.video_id, at_seconds)
+    existing = _find_nearby(db, user_id, video_id, at_seconds)
     if existing is not None:
         db.commit()
         db.refresh(existing)
@@ -377,7 +384,7 @@ def save_from_share(
 
     moment = Moment(
         user_id=user_id,
-        video_id=share.video_id,
+        video_id=video_id,
         at_seconds=at_seconds,
         source=CaptureSource.WEB,
         resolve_status=ResolveStatus.RESOLVED,

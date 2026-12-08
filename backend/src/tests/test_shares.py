@@ -16,6 +16,7 @@ from src import transcripts
 from src.auth import service as auth_service
 from src.config import settings
 from src.credits.models import CreditsLedger
+from src.exceptions import NotFoundError
 from src.library.models import LibraryItem
 from src.moments import service as moments_service
 from src.moments.models import AiStatus, CaptureSource, Moment
@@ -922,3 +923,16 @@ async def test_moment_delete_logs_the_ended_share(
     ]
     assert ended.reason == "moment_deleted"
     assert share_event_count(app, "moment", "ended") == 1
+
+
+def test_save_from_share_is_not_found_once_its_moment_is_gone(db_session, user, other):
+    moment, _ = capture(db_session, user)
+    share, _ = shares_service.create(
+        db_session, user.id, ShareCreate(moment_id=moment.id)
+    )
+    # The owner deletes the moment after the save request found the share.
+    moments_service.delete(db_session, moment)
+
+    with pytest.raises(NotFoundError):
+        moments_service.save_from_share(db_session, other.id, share)
+    assert db_session.get(LibraryItem, (other.id, VIDEO_ID)) is None
