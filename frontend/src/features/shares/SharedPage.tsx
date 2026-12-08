@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BookmarkPlus, Check, ExternalLink, Link2, Link2Off, Play, RotateCcw, Sparkles } from 'lucide-react';
-import { ApiError, sharesApi } from '../../api';
+import { ApiError, normalizeApiError, sharesApi } from '../../api';
 import type { PublicShare } from '../../api';
 import PageTitle from '../../components/PageTitle';
 import YouTubePlayer from '../../components/wiz/YouTubePlayer';
@@ -20,7 +20,7 @@ import { cn } from '../../lib/utils';
 import { playFrom } from '../moments/queries';
 import SharedMoment from './SharedMoment';
 import { cueSecond, shareUrl, youtubeShareUrl } from './shareLinks';
-import { usePublicShare, useSaveShare } from './queries';
+import { usePublicShare, useReloadPublicShare, useSaveShare } from './queries';
 
 const TOKEN = /^[A-Za-z0-9_-]{11}$/;
 /** How long the page must stay visible before it counts as opened, so most preview renderers don't. */
@@ -110,6 +110,7 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   const [params] = useSearchParams();
   const notify = useNotify();
   const save = useSaveShare();
+  const reload = useReloadPublicShare();
   const player = useRef<YouTubePlayerHandle>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [savedTo, setSavedTo] = useState<string | null>(null);
@@ -143,10 +144,17 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
           navigate(`/login?next=${encodeURIComponent(saveNext)}`);
           return;
         }
+        // The link ended while the page was open, or it's the viewer's own link
+        // (signed in as the sharer): read it again to show that state instead.
+        const { status, code } = normalizeApiError(cause, '');
+        if (status === 404 || (status === 409 && code === 'OWN_SHARE')) {
+          reload(token);
+          return;
+        }
         notify.error(cause, 'Not saved', 'The moment could not be saved.');
       },
     });
-  }, [signedIn, mutate, token, videoId, saveNext, notify, navigate]);
+  }, [signedIn, mutate, token, videoId, saveNext, notify, navigate, reload]);
 
   // Back from sign-up or log in with save=1: save once, then drop the parameter.
   const wantsSave = params.get('save') === '1';

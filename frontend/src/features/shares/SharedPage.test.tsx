@@ -393,6 +393,42 @@ describe('saving', () => {
     expect(screen.getByRole('button', { name: 'Save to VidWiz' })).toBeTruthy();
     expect(location()).toBe(`/s/${TOKEN}`);
   });
+
+  it('shows the ended state when the link ends while the page is open', async () => {
+    state.signedIn = true;
+    setup(momentShare());
+    await screen.findByRole('heading', { name: 'Riya shared a moment' });
+    vi.mocked(sharesApi.save).mockRejectedValue(notFound());
+    vi.mocked(sharesApi.getPublic).mockRejectedValue(notFound());
+    fireEvent.click(screen.getByRole('button', { name: 'Save to VidWiz' }));
+    expect(await screen.findByRole('heading', { name: 'This link is no longer available' })).toBeTruthy();
+    expect(sharesApi.getPublic).toHaveBeenCalledTimes(2);
+    expect(state.error).not.toHaveBeenCalled();
+  });
+
+  it('shows the owner bar when the save finds the viewer is the sharer', async () => {
+    state.signedIn = true;
+    setup(momentShare());
+    await screen.findByRole('heading', { name: 'Riya shared a moment' });
+    const own = { error: { code: 'OWN_SHARE', message: 'This is your own share', details: null } };
+    vi.mocked(sharesApi.save).mockRejectedValue(new ApiError(new Response(null, { status: 409 }), own));
+    vi.mocked(sharesApi.getPublic).mockResolvedValue(momentShare({ viewer_is_owner: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to VidWiz' }));
+    expect(await screen.findByText('This is your link')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save to VidWiz' })).toBeNull();
+    expect(sharesApi.getPublic).toHaveBeenCalledTimes(2);
+    expect(state.error).not.toHaveBeenCalled();
+  });
+
+  it('reports a conflict that is not the viewer’s own link', async () => {
+    state.signedIn = true;
+    const unresolved = new ApiError(new Response(null, { status: 409 }), { error: { code: 'MOMENT_UNRESOLVED', message: 'x', details: null } });
+    vi.mocked(sharesApi.save).mockRejectedValue(unresolved);
+    setup(momentShare());
+    fireEvent.click(await screen.findByRole('button', { name: 'Save to VidWiz' }));
+    await vi.waitFor(() => expect(state.error).toHaveBeenCalledWith(unresolved, 'Not saved', 'The moment could not be saved.'));
+    expect(sharesApi.getPublic).toHaveBeenCalledOnce();
+  });
 });
 
 describe('moving between shares', () => {
