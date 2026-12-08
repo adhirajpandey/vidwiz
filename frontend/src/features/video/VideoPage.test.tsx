@@ -9,7 +9,11 @@ let wideScreen = false;
 vi.stubGlobal('matchMedia', () => ({ matches: wideScreen, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
 vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 let completeChat: (id: number) => void;
-vi.mock('../../hooks/useSignedIn', () => ({ useSignedIn: () => true }));
+const auth = vi.hoisted(() => ({ signedIn: true }));
+vi.mock('../../hooks/useSignedIn', () => ({ useSignedIn: () => auth.signedIn }));
+vi.mock('../shares/ShareSheet', () => ({
+  default: ({ open, subject }: { open: boolean; subject: unknown }) => open ? <div role="dialog" aria-label="Share video">{JSON.stringify(subject)}</div> : null,
+}));
 vi.mock('../../hooks/useNotify', () => ({ useNotify: () => ({}) }));
 const loaded = { data: { title: 'Test video', video_id: 'abc123DEF45' } };
 let video: Record<string, unknown> = loaded;
@@ -28,7 +32,7 @@ vi.mock('./AskPanel', () => ({ default: ({ onConversation, draft }: { onConversa
   completeChat = onConversation;
   return <div>Chat initialized{draft && <output>{draft.text}</output>}</div>;
 } }));
-afterEach(() => { cleanup(); video = loaded; wideScreen = false; });
+afterEach(() => { cleanup(); video = loaded; wideScreen = false; auth.signedIn = true; });
 
 function Location() {
   const navigate = useNavigate();
@@ -132,5 +136,26 @@ describe('moment arrivals', () => {
   it('has nothing to show without a moment in the link', () => {
     setup();
     expect(arrival()).toBe('none');
+  });
+});
+
+describe('sharing the video', () => {
+  it('offers Share by the title and opens the sheet for this video', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(JSON.parse(screen.getByRole('dialog', { name: 'Share video' }).textContent!)).toEqual({ kind: 'video', videoId: 'abc123DEF45', title: 'Test video' });
+  });
+
+  it('waits for the video before Share works', () => {
+    video = { isPending: true };
+    setup();
+    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('hides Share from guests', () => {
+    auth.signedIn = false;
+    setup();
+    expect(screen.getByRole('heading', { name: 'Test video' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   });
 });

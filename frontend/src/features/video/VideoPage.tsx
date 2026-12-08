@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { CSSProperties } from 'react';
 import { Link, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BookmarkPlus, ExternalLink, FileText, Sparkles, StickyNote } from 'lucide-react';
+import { BookmarkPlus, ExternalLink, FileText, Share2, Sparkles, StickyNote } from 'lucide-react';
 import { libraryApi } from '../../api';
 import { ApiError } from '../../api';
 import { useArrival } from '../../hooks/useArrival';
@@ -23,6 +23,7 @@ import MomentStrip from './MomentStrip';
 import MomentsPanel from './MomentsPanel';
 import OverviewPanel from './OverviewPanel';
 import TranscriptPanel from './TranscriptPanel';
+import ShareSheet from '../shares/ShareSheet';
 import { useVideo } from './queries';
 
 type Tab = 'moments' | 'ask' | 'transcript' | 'overview';
@@ -42,6 +43,7 @@ function Workspace({ videoId }: { videoId: string }) {
   const [playhead, setPlayhead] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const notify = useNotify();
+  const [sharing, setSharing] = useState(false);
 
   const startAt = numberParam(params.get('t'));
   const highlightId = numberParam(params.get('m'));
@@ -134,15 +136,22 @@ function Workspace({ videoId }: { videoId: string }) {
 
   const playerEl = <YouTubePlayer ref={playerRef} videoId={videoId} onTimeUpdate={setPlayhead} className="overflow-hidden rounded-[14px] shadow-[0_24px_60px_rgb(10_12_40/0.18)]" />;
   const stripEl = signedIn && data?.metadata?.duration ? <MomentStrip videoId={videoId} duration={data.metadata.duration} playhead={playhead} onSeek={seek} /> : null;
+  // Signed in, Share sits top right of the title.
   const titleEl = (
-    <div className="space-y-1">
-      <h1 className="display text-2xl">{title}</h1>
-      <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
-        {data?.metadata?.uploader && <span>{data.metadata.uploader}</span>}
-        <a href={youtubeUrl(videoId)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
-          YouTube <ExternalLink className="size-3" />
-        </a>
-      </p>
+    <div className={signedIn ? 'flex items-start justify-between gap-3' : undefined}>
+      <div className="min-w-0 space-y-1">
+        <h1 className="display text-2xl">{title}</h1>
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+          {data?.metadata?.uploader && <span>{data.metadata.uploader}</span>}
+          <a href={youtubeUrl(videoId)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
+            YouTube <ExternalLink className="size-3" />
+          </a>
+        </p>
+      </div>
+      {signedIn && <Button size="sm" onClick={() => setSharing(true)} disabled={!data} className="mt-0.5"><Share2 className="size-3.5" />Share</Button>}
+      {signedIn && data && (
+        <ShareSheet subject={{ kind: 'video', videoId, title: data.title ?? data.metadata?.title ?? null }} open={sharing} onOpenChange={setSharing} />
+      )}
     </div>
   );
   const captureEl = signedIn && (
