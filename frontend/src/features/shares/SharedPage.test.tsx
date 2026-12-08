@@ -334,7 +334,7 @@ describe('the owner', () => {
     setup(momentShare({ viewer_is_owner: true }), `/s/${TOKEN}?save=1`);
     await screen.findByText('This is your link');
     expect(sharesApi.save).not.toHaveBeenCalled();
-    expect(location()).toBe(`/s/${TOKEN}`);
+    await vi.waitFor(() => expect(location()).toBe(`/s/${TOKEN}`));
   });
 });
 
@@ -374,7 +374,7 @@ describe('saving', () => {
     setup(momentShare(), `/s/${TOKEN}?save=1`, { strict: true });
     expect(await screen.findByRole('link', { name: 'Saved · Open' })).toBeTruthy();
     expect(sharesApi.save).toHaveBeenCalledExactlyOnceWith(TOKEN);
-    expect(location()).toBe(`/s/${TOKEN}`);
+    await vi.waitFor(() => expect(location()).toBe(`/s/${TOKEN}`));
   });
 
   it('waits for sign-in before a save=1 save', async () => {
