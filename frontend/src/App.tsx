@@ -20,6 +20,7 @@ import Spinner from './components/ui/Spinner';
 // Account and workspace pages load only when their route is opened.
 const VideoPage = lazy(() => import('./features/video/VideoPage'));
 const AskPage = lazy(() => import('./features/ask/AskPage'));
+const SharedPage = lazy(() => import('./features/shares/SharedPage'));
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const signedIn = useSignedIn();
@@ -54,6 +55,7 @@ export default function App() {
         <Route path="/ask" element={<RequireAuth><AskPage /></RequireAuth>} />
         <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
         <Route path="/share" element={<SharePage />} />
+        <Route path="/s/:token" element={<SharedPage />} />
         <Route path="/privacy" element={<PrivacyPolicyPage />} />
         <Route path="/support" element={<SupportPage />} />
         <Route path="/dashboard" element={<Navigate to="/library" replace />} />
