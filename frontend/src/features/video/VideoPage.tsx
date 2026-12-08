@@ -44,6 +44,7 @@ function Workspace({ videoId }: { videoId: string }) {
   const queryClient = useQueryClient();
   const notify = useNotify();
   const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
 
   const startAt = numberParam(params.get('t'));
   const highlightId = numberParam(params.get('m'));
@@ -148,9 +149,15 @@ function Workspace({ videoId }: { videoId: string }) {
           </a>
         </p>
       </div>
-      {signedIn && <Button size="sm" onClick={() => setSharing(true)} disabled={!data} className="mt-0.5"><Share2 className="size-3.5" />Share</Button>}
+      {signedIn && <Button ref={shareButton} size="sm" onClick={() => setSharing(true)} disabled={!data} className="mt-0.5"><Share2 className="size-3.5" />Share</Button>}
       {signedIn && data && (
-        <ShareSheet subject={{ kind: 'video', videoId, title: data.title ?? data.metadata?.title ?? null }} open={sharing} onOpenChange={setSharing} />
+        <ShareSheet
+          subject={{ kind: 'video', videoId, title: data.title ?? data.metadata?.title ?? null }}
+          open={sharing}
+          onOpenChange={setSharing}
+          // No dialog trigger to return to: focus goes back to Share.
+          onCloseAutoFocus={event => { event.preventDefault(); shareButton.current?.focus(); }}
+        />
       )}
     </div>
   );

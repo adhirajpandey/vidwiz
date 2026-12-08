@@ -372,6 +372,20 @@ describe('the owner', () => {
     expect(screen.getByTestId('title').textContent).toBe('Link unavailable');
   });
 
+  it('returns focus to Manage when the sheet closes', async () => {
+    state.signedIn = true;
+    vi.spyOn(sharesApi, 'list').mockResolvedValue({ items: [] });
+    vi.spyOn(sharesApi, 'update').mockResolvedValue({ token: TOKEN, kind: 'moment', moment_id: 7, video_id: 'dQw4w9WgXcQ', include_notes: false, view_count: 0, created_at: '2026-12-04T01:18:33+0530', shared_at: '2026-12-04T01:18:40+0530' });
+    setup(momentShare({ viewer_is_owner: true }));
+    const manage = await screen.findByRole('button', { name: 'Manage' });
+    fireEvent.click(manage);
+    const sheet = await screen.findByRole('dialog', { name: 'Share moment' });
+    fireEvent.keyDown(sheet, { key: 'Escape' });
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The dialog hands focus back after it unmounts.
+    await vi.waitFor(() => expect(document.activeElement).toBe(manage));
+  });
+
   it('does not save from a save=1 return, and drops the parameter', async () => {
     state.signedIn = true;
     setup(momentShare({ viewer_is_owner: true }), `/s/${TOKEN}?save=1`);

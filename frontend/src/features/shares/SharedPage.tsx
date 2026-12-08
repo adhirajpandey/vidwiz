@@ -117,6 +117,7 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [played, setPlayed] = useState(false);
   const [managing, setManaging] = useState(false);
+  const manageButton = useRef<HTMLButtonElement>(null);
   const isVideo = data.kind === 'video';
   const first = data.moments[0];
   const moment = !isVideo ? first : undefined;
@@ -204,8 +205,16 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
     </div>
   );
   // Stopping the link from the sheet reads it again, which shows the ended page.
-  const ownerBar = owner && <OwnerBar action={<Button size="sm" onClick={() => setManaging(true)}>Manage</Button>} />;
-  const sheet = owner && <ShareSheet subject={{ kind: 'token', token }} open={managing} onOpenChange={setManaging} />;
+  const ownerBar = owner && <OwnerBar action={<Button ref={manageButton} size="sm" onClick={() => setManaging(true)}>Manage</Button>} />;
+  // No dialog trigger to return to: focus goes back to Manage while the page still has it.
+  const sheet = owner && (
+    <ShareSheet
+      subject={{ kind: 'token', token }}
+      open={managing}
+      onOpenChange={setManaging}
+      onCloseAutoFocus={event => { event.preventDefault(); manageButton.current?.focus(); }}
+    />
+  );
   const playerEl = (
     <YouTubePlayer ref={player} videoId={videoId} start={cue} onUnavailable={() => setUnavailable(true)} className="overflow-hidden rounded-[14px] shadow-[0_24px_60px_rgb(10_12_40/0.18)]" />
   );

@@ -277,7 +277,8 @@ Workers.
     open count, and it opens the sheet. While a shared moment's note is included, its note
     editor says "Shown on your shared link." Every share change, moment
     delete, and library delete refreshes the list and cached public reads.
-  - Closing the sheet returns focus to the menu or mark that opened it.
+  - Closing the sheet returns focus to what opened it: the menu, the link
+    mark, the title's Share button, or Manage.
 - **Shared links**: `/s/:token` (`features/shares/SharedPage.tsx`) is public
   and lazy-loaded. Signed out it renders in the public shell, signed in in the
   app shell. From 1024px the player, title, channel, and a Watch on YouTube
