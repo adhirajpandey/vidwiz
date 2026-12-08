@@ -15,19 +15,22 @@ from sqlalchemy import delete, event, select, text
 from sqlalchemy.orm import sessionmaker
 
 from src.auth import service as auth_service
+from src.auth.models import User
 from src.exceptions import NotFoundError
 from src.library import service as library_service
 from src.library.models import LibraryItem
 from src.moments import service as moments_service
 from src.moments.models import CaptureSource, Moment
+from src.moments.schemas import MomentRead
 from src.shares import service as shares_service
 from src.shares.models import Share
 from src.shares.schemas import ShareCreate
-from src.videos.models import Video
+from src.videos.models import TranscriptStatus, Video
 
 # Ending shares is the statement a delete path runs while holding its locks.
 END_SHARES = "UPDATE shares SET ended_at"
 INSERT_SHARE = "INSERT INTO shares"
+INSERT_MOMENT = "INSERT INTO moments"
 # Seconds a competing request may take to reach a lock before it counts as
 # not blocked.
 LOCK_WAIT_TIMEOUT = 5
@@ -43,7 +46,15 @@ def saved(engine):
             db, "share-race@example.com", "Race", "pw123456"
         )
         user_id = owner.id
-        db.add(Video(video_id=video_id, title="Locks"))
+        # No scheduling commits during the save races below.
+        db.add(
+            Video(
+                video_id=video_id,
+                title="Locks",
+                video_metadata={"uploader": "Race"},
+                transcript_status=TranscriptStatus.READY,
+            )
+        )
         db.flush()
         db.add(LibraryItem(user_id=user_id, video_id=video_id))
         moment = Moment(
@@ -71,6 +82,46 @@ def saved(engine):
                 text("DELETE FROM credits_ledger WHERE user_id = :u"), {"u": user_id}
             )
             connection.execute(text("DELETE FROM users WHERE id = :u"), {"u": user_id})
+
+
+@pytest.fixture
+def add_recipient(engine, saved):
+    ids = []
+
+    def add(name, *, with_moment=False):
+        with saved.session() as db:
+            user = User(email=f"{name}@example.com", name=name)
+            db.add(user)
+            db.flush()
+            ids.append(user.id)
+            db.add(LibraryItem(user_id=user.id, video_id=saved.video_id))
+            moment_id = None
+            if with_moment:
+                moment = Moment(
+                    user_id=user.id,
+                    video_id=saved.video_id,
+                    at_seconds=10,
+                    source=CaptureSource.WEB,
+                    note="Recipient's note",
+                )
+                db.add(moment)
+                db.flush()
+                moment_id = moment.id
+            user_id = user.id
+            db.commit()
+        return SimpleNamespace(
+            session=saved.session,
+            user_id=user_id,
+            video_id=saved.video_id,
+            moment_id=moment_id,
+        )
+
+    yield add
+
+    with engine.begin() as connection:
+        for model in (Share, Moment, LibraryItem):
+            connection.execute(delete(model).where(model.user_id.in_(ids)))
+        connection.execute(delete(User).where(User.id.in_(ids)))
 
 
 @contextmanager
@@ -319,3 +370,105 @@ def test_image_probe_has_no_transaction_and_rechecks_target(
             assert created is True
             assert share.preview_image == "hq720"
         thumbnail_head.assert_called_once()
+
+
+def save_shared_moment(recipient, token, after_commit=None):
+    with recipient.session() as db:
+        share = shares_service.get_saveable(db, recipient.user_id, token)
+        if after_commit is not None:
+            event.listen(db, "after_commit", after_commit, once=True)
+        moment, merged = moments_service.save_from_share(db, recipient.user_id, share)
+        return MomentRead.model_validate(moment), merged
+
+
+def test_moment_save_readds_library_item_when_removal_wins(
+    engine, saved, add_recipient
+):
+    recipient = add_recipient("recipient")
+    token, _ = create_share(saved, moment_id=saved.moment_id)
+    with competing(
+        engine,
+        "DELETE FROM library_items",
+        lambda: save_shared_moment(recipient, token),
+    ) as save:
+        assert remove_video(recipient) is True
+
+    moment, merged = save["value"]
+    assert not merged
+    with saved.session() as db:
+        assert db.get(Moment, moment.id) is not None
+        assert db.get(LibraryItem, (recipient.user_id, saved.video_id)) is not None
+    assert save["blocked"] is True
+    assert shares_of(saved)[0].save_count == 1
+
+
+def test_removal_waits_for_moment_save_and_deletes_it(engine, saved, add_recipient):
+    recipient = add_recipient("recipient")
+    token, _ = create_share(saved, moment_id=saved.moment_id)
+    with competing(engine, INSERT_MOMENT, lambda: remove_video(recipient)) as removal:
+        moment, merged = save_shared_moment(recipient, token)
+
+    assert not merged
+    assert removal == {"blocked": True, "value": True}
+    with saved.session() as db:
+        assert db.get(Moment, moment.id) is None
+        assert db.get(LibraryItem, (recipient.user_id, saved.video_id)) is None
+    assert shares_of(saved)[0].save_count == 1
+
+
+def test_simultaneous_saves_from_different_owners_merge(engine, saved, add_recipient):
+    owner = add_recipient("other-owner", with_moment=True)
+    recipient = add_recipient("recipient")
+    token, _ = create_share(saved, moment_id=saved.moment_id)
+    other_token, _ = create_share(owner, moment_id=owner.moment_id)
+    with competing(
+        engine, INSERT_MOMENT, lambda: save_shared_moment(recipient, other_token)
+    ) as other:
+        moment, merged = save_shared_moment(recipient, token)
+
+    assert not merged
+    other_moment, other_merged = other["value"]
+    assert (other_moment.id, other_merged) == (moment.id, True)
+    assert other["blocked"] is True
+    assert shares_of(saved)[0].save_count == shares_of(owner)[0].save_count == 1
+
+
+def test_reciprocal_saves_do_not_lock_the_share_owners_library(
+    engine, saved, add_recipient
+):
+    other = add_recipient("other-owner", with_moment=True)
+    token, _ = create_share(saved, moment_id=saved.moment_id)
+    other_token, _ = create_share(other, moment_id=other.moment_id)
+    with competing(
+        engine, "UPDATE shares SET save_count", lambda: save_shared_moment(other, token)
+    ) as reciprocal:
+        moment, merged = save_shared_moment(saved, other_token)
+
+    other_moment, other_merged = reciprocal["value"]
+    assert moment.id == saved.moment_id and merged
+    assert other_moment.id == other.moment_id and other_merged
+    assert reciprocal["blocked"] is False
+    assert shares_of(saved)[0].save_count == shares_of(other)[0].save_count == 1
+
+
+@pytest.mark.parametrize("has_moment", [False, True])
+def test_save_returns_snapshot_when_recipient_deletes_after_commit(
+    saved, add_recipient, has_moment
+):
+    recipient = add_recipient("recipient", with_moment=has_moment)
+    token, _ = create_share(saved, moment_id=saved.moment_id)
+
+    def delete_after_commit(_session):
+        assert remove_video(recipient) is True
+
+    moment, merged = save_shared_moment(
+        recipient, token, after_commit=delete_after_commit
+    )
+
+    assert merged is has_moment
+    assert moment.video_id == saved.video_id
+    assert moment.at_seconds == 10
+    assert moment.note == ("Recipient's note" if has_moment else None)
+    with saved.session() as db:
+        assert db.get(Moment, moment.id) is None
+    assert shares_of(saved)[0].save_count == 1

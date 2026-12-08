@@ -10,7 +10,6 @@ from src.config import settings
 from src.database import get_db
 from src.exceptions import BadRequestError
 from src.moments import service as moments_service
-from src.moments.schemas import MomentRead
 from src.shared.ratelimit import limiter
 from src.shares import service as shares_service
 from src.shares.schemas import (
@@ -145,14 +144,15 @@ def save_share(
     user_id: int = Depends(get_current_user_id),
 ) -> ShareSaved:
     share = shares_service.get_saveable(db, user_id, token)
+    kind, video_id = share.kind, share.video_id
     moment, merged = moments_service.save_from_share(db, user_id, share)
-    shares_service.record_saved(db, share, user_id)
+    shares_service.record_saved(db, kind, user_id)
     if moment is None:
         response.status_code = status.HTTP_200_OK
-        return VideoShareSaved(video_id=share.video_id)
+        return VideoShareSaved(video_id=video_id)
     if merged:
         response.status_code = status.HTTP_200_OK
-    return MomentShareSaved(moment=MomentRead.model_validate(moment), merged=merged)
+    return MomentShareSaved(moment=moment, merged=merged)
 
 
 @router.get(

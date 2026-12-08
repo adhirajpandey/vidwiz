@@ -210,6 +210,12 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   shared moment found past the end then still shows on the public read, but a
   save of it is `409 MOMENT_UNRESOLVED` with nothing written, because its time
   could not be captured and would not merge with an earlier save.
+  Saves lock the recipient's library entry through commit, so overlapping
+  saves for the same recipient and video check for nearby moments one at a
+  time. A removal that wins the lock first can be followed by a new save. A
+  removal that gets the lock after a save deletes the saved moment too. The
+  save response describes the moment as it was saved, even if it's deleted
+  immediately after commit.
 
 ### Search
 - Stored transcripts are split into ~45-second passages in `transcript_chunks`

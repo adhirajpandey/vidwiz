@@ -20,14 +20,22 @@ from src.videos.models import Video
 logger = logging.getLogger(__name__)
 
 
-def save_video(db: Session, user_id: int, video_id: str) -> None:
-    """Add a video to the user's library; saving twice is a no-op."""
+def save_video(db: Session, user_id: int, video_id: str, *, lock: bool = False) -> None:
+    """Add a video to the library, optionally locking its row until commit."""
     logger.debug("Saving video", extra={"user_id": user_id, "video_id": video_id})
-    db.execute(
-        insert(LibraryItem)
-        .values(user_id=user_id, video_id=video_id)
-        .on_conflict_do_nothing(index_elements=["user_id", "video_id"])
-    )
+    statement = insert(LibraryItem).values(user_id=user_id, video_id=video_id)
+    key = ["user_id", "video_id"]
+    if lock:
+        # PostgreSQL locks the conflicting row before evaluating WHERE.
+        # This keeps its fields intact and inserts a fresh row if a delete wins.
+        statement = statement.on_conflict_do_update(
+            index_elements=key,
+            set_={"added_at": statement.excluded.added_at},
+            where=False,
+        )
+    else:
+        statement = statement.on_conflict_do_nothing(index_elements=key)
+    db.execute(statement)
 
 
 def remove_video(db: Session, user_id: int, video_id: str) -> bool:

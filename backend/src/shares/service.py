@@ -271,11 +271,11 @@ def get_saveable(db: Session, user_id: int, token: str) -> Share:
     return share
 
 
-def count_save(db: Session, share: Share) -> None:
+def count_save(db: Session, share_id: int) -> None:
     """Count a save from this share, committed with the save itself."""
     db.execute(
         update(Share)
-        .where(Share.id == share.id)
+        .where(Share.id == share_id)
         .values(save_count=Share.save_count + 1)
         .execution_options(synchronize_session=False)
     )
@@ -361,14 +361,14 @@ def _log_change(
     record_share_event(kind.value, event)
 
 
-def record_saved(db: Session, share: Share, user_id: int) -> None:
+def record_saved(db: Session, kind: ShareKind, user_id: int) -> None:
     """Count a committed save, and whether the saver's account is new."""
     is_new = db.execute(
         select(User.created_at >= func.now() - NEW_ACCOUNT_WINDOW).where(
             User.id == user_id
         )
     ).scalar_one()
-    record_share_event(share.kind.value, "saved", "new" if is_new else "existing")
+    record_share_event(kind.value, "saved", "new" if is_new else "existing")
 
 
 def _end(db: Session, *conditions) -> list:

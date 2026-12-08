@@ -358,14 +358,14 @@ def save_passage(
 
 def save_from_share(
     db: Session, user_id: int, share: Share
-) -> tuple[Moment | None, bool]:
+) -> tuple[MomentRead | None, bool]:
     """Save a shared moment or video for its recipient. No AI line, no credits.
 
     The time comes from the share, never the client. A moment within 10 seconds
     of it is returned as merged, with nothing appended. A video share saves only
     the video and returns no moment.
     """
-    video_id = share.video_id
+    share_id, video_id = share.id, share.video_id
     at_seconds = None
     # Read before anything commits: the owner may delete the moment meanwhile.
     if share.kind == ShareKind.MOMENT:
@@ -385,33 +385,34 @@ def save_from_share(
             )
 
     prepare_video(db, video_id)
-    library_service.save_video(db, user_id, video_id)
-    shares_service.count_save(db, share)
-    if at_seconds is None:
-        db.commit()
-        return None, False
+    # Scheduling can commit. Take the recipient's library lock afterwards,
+    # before reading or writing moments and before updating the source share.
+    library_service.save_video(db, user_id, video_id, lock=True)
+    snapshot = None
+    merged = False
+    if at_seconds is not None:
+        moment = _find_nearby(db, user_id, video_id, at_seconds)
+        merged = moment is not None
+        if moment is None:
+            moment = Moment(
+                user_id=user_id,
+                video_id=video_id,
+                at_seconds=at_seconds,
+                source=CaptureSource.WEB,
+                resolve_status=ResolveStatus.RESOLVED,
+                ai_status=AiStatus.NOT_REQUESTED,
+            )
+            _attach_transcript_work(db, moment, wants_ai=False)
+            db.add(moment)
+            db.flush()
+        # The recipient can delete the moment as soon as commit releases the lock.
+        snapshot = MomentRead.model_validate(moment)
 
-    existing = _find_nearby(db, user_id, video_id, at_seconds)
-    if existing is not None:
-        db.commit()
-        db.refresh(existing)
-        return existing, True
-
-    moment = Moment(
-        user_id=user_id,
-        video_id=video_id,
-        at_seconds=at_seconds,
-        source=CaptureSource.WEB,
-        resolve_status=ResolveStatus.RESOLVED,
-        ai_status=AiStatus.NOT_REQUESTED,
-    )
-    db.add(moment)
-    db.flush()
-    _attach_transcript_work(db, moment, wants_ai=False)
+    shares_service.count_save(db, share_id)
     db.commit()
-    db.refresh(moment)
-    logger.debug("Saved shared moment", extra={"moment_id": moment.id})
-    return moment, False
+    if snapshot is not None and not merged:
+        logger.debug("Saved shared moment", extra={"moment_id": snapshot.id})
+    return snapshot, merged
 
 
 def apply_quote(moment: Moment, transcript: list) -> None:
