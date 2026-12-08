@@ -137,23 +137,28 @@ async function loadPreview(env: Env, token: string, pageUrl: string): Promise<Pr
   }
 }
 
+// Escaping for the tags this Worker adds itself, matching what the runtime's
+// setters produce, so an overwritten tag and an added one come out the same.
+const escapeText = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
 /**
  * Writes the tags into the shell. Existing tags from `Seo` are overwritten in
  * place, keeping Helmet's ownership attribute so client navigation replaces
- * them; only tags the shell lacks are added. The runtime's setters escape the
- * values; the few added tags are escaped here.
+ * them; only tags the shell lacks are added.
  */
 function rewrite(response: Response, tags: Tags): Response {
   const seen = new Set<string>();
   let titled = false;
-  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return new HTMLRewriter()
     .on('title', { element(element) { element.setInnerContent(tags.title); titled = true; } })
     .on('meta', {
       element(element) {
         const key = element.getAttribute('property') ?? element.getAttribute('name');
         if (key === null || !(key in tags.values)) return;
-        element.setAttribute('content', tags.values[key]);
+        // setAttribute escapes only quotes, so a title's literal "&copy;" would
+        // otherwise reach chat apps as ©. Encoding & first keeps it as written.
+        element.setAttribute('content', tags.values[key].replace(/&/g, '&amp;'));
         seen.add(key);
       },
     })
@@ -162,9 +167,9 @@ function rewrite(response: Response, tags: Tags): Response {
         element.onEndTag(end => {
           const missing = Object.entries(tags.values).filter(([key]) => !seen.has(key)).map(([key, value]) => {
             const attribute = key.startsWith('og:') ? 'property' : 'name';
-            return `<meta data-rh="true" ${attribute}="${escape(key)}" content="${escape(value)}"/>`;
+            return `<meta data-rh="true" ${attribute}="${escapeAttribute(key)}" content="${escapeAttribute(value)}"/>`;
           });
-          if (!titled) missing.unshift(`<title data-rh="true">${escape(tags.title)}</title>`);
+          if (!titled) missing.unshift(`<title data-rh="true">${escapeText(tags.title)}</title>`);
           if (missing.length) end.before(missing.join(''), { html: true });
         });
       },

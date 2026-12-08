@@ -199,9 +199,34 @@ describe('share links', () => {
     respond(share());
     const html = await (await get(`/s/${TOKEN}`)).text();
     expect(html).toContain('<title data-rh="true">12:34 · Tom "Q" &lt;b&gt;Jerry&lt;/b&gt; &amp; co</title>');
-    expect(html).toContain('content="12:34 · Tom &quot;Q&quot; <b>Jerry</b> & co"');
+    expect(html).toContain('content="12:34 · Tom &quot;Q&quot; <b>Jerry</b> &amp; co"');
     expect(html).not.toContain('"Q"<');
     expect(html.match(/<meta\b/g)).toHaveLength(17);
+  });
+
+  it('keeps entity-like text as written, the same in overwritten and added tags', async () => {
+    const title = 'A &copy; &#34; Q&A "q" <b> </title>';
+    const description = 'Riya: &amp; &lt;not a tag&gt; &#x26;';
+    respond(share({ title, description }));
+    const overwritten = await (await get(`/s/${TOKEN}`)).text();
+    respond(share({ title, description }));
+    const env = shareEnv();
+    env.ASSETS.fetch.mockImplementation(async () => new Response('<html><head></head><body></body></html>', { headers: { 'Content-Type': 'text/html' } }));
+    const added = await (await get(`/s/${TOKEN}`, env)).text();
+
+    const rawTitle = (html: string) => html.match(/<title data-rh="true">(.*?)<\/title>/)![1];
+    const rawContent = (html: string, key: string) => html.match(new RegExp(`(?:property|name)="${key}" content="([^"]*)"`))![1];
+    expect(rawTitle(overwritten)).toBe('A &amp;copy; &amp;#34; Q&amp;A "q" &lt;b&gt; &lt;/title&gt;');
+    expect(rawTitle(added)).toBe(rawTitle(overwritten));
+    const keys = ['description', 'og:title', 'og:description', 'og:image:alt', 'twitter:title', 'twitter:description', 'twitter:image:alt'];
+    for (const key of keys) expect(rawContent(added, key)).toBe(rawContent(overwritten, key));
+    expect(rawContent(overwritten, 'og:title')).toBe('A &amp;copy; &amp;#34; Q&amp;A &quot;q&quot; <b> </title>');
+    expect(rawContent(overwritten, 'og:description')).toBe('Riya: &amp;amp; &amp;lt;not a tag&amp;gt; &amp;#x26;');
+    for (const html of [overwritten, added]) {
+      const { content, titles } = headTags(html);
+      expect(titles).toEqual([title]);
+      for (const key of keys) expect(content(key)).toEqual([key.includes('description') ? description : title]);
+    }
   });
 
   it('escapes the tags it adds itself', async () => {
