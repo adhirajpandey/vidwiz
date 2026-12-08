@@ -5,6 +5,7 @@ export * from './conversations';
 export * from './moments';
 export * from './library';
 export * from './search';
+export * from './shares';
 export * from './types';
 export * from './errors';
 export * from './fetch';
