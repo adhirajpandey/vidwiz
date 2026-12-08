@@ -143,8 +143,10 @@ Plain JavaScript modules, no bundler.
     `PATCH /v2/shares/{token}` with `{"shared": true}`; a failure there
     doesn't undo the copy and isn't shown. The popup sends nothing about
     notes, so they follow the server's default: included when the moment has
-    one. The status line says "Link copied" for 3 seconds, like a save. Focus
-    returns to the row's "…" button. Errors show in the row, and stay through
+    one. While the request is out, the row stays as it is, as for an edit or
+    delete: other rows' actions wait, and a refresh already loading is
+    fetched again afterwards. The status line says "Link copied" for 3
+    seconds, like a save. Focus returns to the row's "…" button. Errors show in the row, and stay through
     list refreshes until the next copy: "This moment is past the end of the
     video." for `409 MOMENT_UNRESOLVED`, "The link could not be copied."
     when the link was made but the clipboard write failed, otherwise "The
@@ -226,7 +228,8 @@ extension, then reload the video page. No backend release or additional host
 permissions are needed. Standalone web shortcuts cannot receive keys while
 the cross-origin YouTube iframe has focus.
 
-Run `node --test extension/output.test.mjs extension/capture-bridge.test.mjs extension/arrival.test.mjs extension/share.test.mjs`
+After `pnpm install` in `frontend/` (`popup.test.mjs` runs the popup in
+the web app's jsdom), run `node --test extension/output.test.mjs extension/capture-bridge.test.mjs extension/arrival.test.mjs extension/share.test.mjs extension/popup.test.mjs`
 and the frontend capture shortcut and CaptureBar tests. Browser acceptance
 must use Chrome with the new unpacked extension and a matching web build:
 check YouTube and web capture, two video tabs, iframe focus, editing, menus,

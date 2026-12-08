@@ -197,14 +197,14 @@ document.addEventListener("scroll", () => closeActionsMenu?.(), true);
 let editingId = null;
 let confirmingId = null;
 let closeActionsMenu = null;
-// True while a row's edit or delete request is out. The row stays as it is
-// until the request ends, so nothing can start a second one or drop the draft.
+// True while a row's edit, delete, or copy request is out. The row stays as it
+// is until the request ends, so nothing can start a second one or drop the draft.
 let mutating = false;
-const busy = () => editingId !== null || confirmingId !== null;
 // Copy share link: the row whose link is being copied, and the last failure,
 // kept so list refreshes redraw it.
 let copyingId = null;
 let shareError = null;
+const busy = () => editingId !== null || confirmingId !== null || copyingId !== null;
 
 function setRowState(tab, { editing = null, confirming = null }) {
   if (mutating) return;
@@ -342,10 +342,14 @@ function shareErrorLine(announce) {
  * row's "…" button, as when the menu closes with Esc. Errors show in the row.
  */
 async function copyLink(moment, toggle) {
-  if (mutating || copyingId !== null) return toggle.focus();
+  if (mutating) return toggle.focus();
   const copying = copyShareLink(moment.id);
   toggle.focus();
+  // Like an edit or delete: other rows' actions wait, and a refresh already
+  // loading is discarded and fetched again afterwards.
+  mutating = true;
   copyingId = moment.id;
+  listChanged++;
   shareError = null;
   for (const line of $("moments").querySelectorAll(".share-error")) line.remove();
   try {
@@ -360,6 +364,7 @@ async function copyLink(moment, toggle) {
     // Added to the row as it is; a redraw would drop another row's note draft.
     $("moments").querySelector(`li[data-moment-id="${moment.id}"] .moment-body`)?.append(shareErrorLine(true));
   } finally {
+    mutating = false;
     copyingId = null;
   }
 }
