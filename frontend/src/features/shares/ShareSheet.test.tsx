@@ -163,6 +163,73 @@ describe('notes', () => {
     await waitFor(() => expect(state.error).toHaveBeenCalledWith(failure, 'Not changed', 'Your notes setting could not be saved.'));
     expect(box.checked).toBe(true);
   });
+
+  // Answers held until the test releases them, to order overlapping requests.
+  function holdUpdates() {
+    const held: { body: { include_notes?: boolean; shared?: true }; resolve: (value: Share) => void; reject: (cause: unknown) => void }[] = [];
+    vi.mocked(sharesApi.update).mockImplementation((_token, body) => new Promise((resolve, reject) => { held.push({ body, resolve, reject }); }));
+    return held;
+  }
+  const box = () => screen.getByRole('checkbox', { name: 'Include my note' }) as HTMLInputElement;
+
+  it('takes one notes change at a time', async () => {
+    const held = holdUpdates();
+    const { user } = setup();
+    await ready();
+    await user.click(box());
+    expect(box().checked).toBe(false);
+    expect(box().disabled).toBe(true);
+    await user.click(box());
+    expect(held).toHaveLength(1);
+    await act(async () => held[0].resolve(share({ include_notes: false })));
+    expect(box().disabled).toBe(false);
+    expect(box().checked).toBe(false);
+  });
+
+  it('keeps the notes change when marking shared answers after it with the old setting', async () => {
+    const held = holdUpdates();
+    const { user } = setup();
+    await ready();
+    await user.click(box());
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    const [notesCall, markCall] = held;
+    expect(notesCall.body).toEqual({ include_notes: false });
+    expect(markCall.body).toEqual({ shared: true });
+    await act(async () => notesCall.resolve(share({ include_notes: false })));
+    // Read before the notes change landed: notes still on.
+    await act(async () => markCall.resolve(share({ include_notes: true, shared_at: '2026-12-09T10:00:00+0530' })));
+    expect(box().checked).toBe(false);
+    expect(screen.getByText(/^Shared \d+ Dec · opened 3 times$/)).toBeTruthy();
+  });
+
+  it('keeps the notes change when marking shared answers first', async () => {
+    const held = holdUpdates();
+    const { user } = setup();
+    await ready();
+    await user.click(box());
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    const [notesCall, markCall] = held;
+    await act(async () => markCall.resolve(share({ include_notes: true, shared_at: '2026-12-09T10:00:00+0530' })));
+    expect(box().checked).toBe(false);
+    await act(async () => notesCall.resolve(share({ include_notes: false, shared_at: '2026-12-09T10:00:00+0530' })));
+    expect(box().checked).toBe(false);
+    expect(screen.getByText(/^Shared \d+ Dec · opened 3 times$/)).toBeTruthy();
+  });
+
+  it('rolls back a failed notes change even when a copy happens meanwhile', async () => {
+    const held = holdUpdates();
+    const failure = apiError(500);
+    const { user } = setup();
+    await ready();
+    await user.click(box());
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+    const [notesCall, markCall] = held;
+    await act(async () => markCall.resolve(share({ shared_at: '2026-12-09T10:00:00+0530' })));
+    await act(async () => notesCall.reject(failure));
+    expect(state.error).toHaveBeenCalledWith(failure, 'Not changed', 'Your notes setting could not be saved.');
+    expect(box().checked).toBe(true);
+    expect(screen.getByText(/^Shared \d+ Dec · opened 3 times$/)).toBeTruthy();
+  });
 });
 
 describe('copy and share', () => {

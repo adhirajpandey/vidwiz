@@ -74,7 +74,9 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
   close: () => void;
 }) {
   const openShare = useOpenShare();
-  const update = useUpdateShare();
+  // Separate mutations, so each call's own result is handled even when the other overlaps it.
+  const notes = useUpdateShare();
+  const marking = useUpdateShare();
   const stop = useStopShare();
   const shares = useShares();
   const notify = useNotify();
@@ -124,14 +126,15 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
   const canShare = typeof navigator.canShare === 'function' && navigator.canShare({ url: url || shareUrl('xxxxxxxxxxx') });
   const shareFirst = canShare && touch;
 
+  // Each update merges only the field it owns, so neither overwrites the other's change.
   const markShared = () => {
     if (!share || share.shared_at) return;
-    setShare({ ...share, shared_at: new Date().toISOString() });
-    update.mutate({ token: share.token, body: { shared: true } }, {
-      onSuccess: setShare,
+    setShare(current => current && { ...current, shared_at: new Date().toISOString() });
+    marking.mutateAsync({ token: share.token, body: { shared: true } }).then(
+      next => setShare(current => current && { ...current, shared_at: next.shared_at }),
       // The link still works; it just isn't marked as shared yet.
-      onError: () => setShare(current => current && { ...current, shared_at: null }),
-    });
+      () => setShare(current => current && { ...current, shared_at: null }),
+    );
   };
   const copy = async () => {
     if (!share) return;
@@ -159,17 +162,18 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
     }
     markShared();
   };
+  // One change at a time: the box is disabled until the server answers.
   const toggleNotes = (include: boolean) => {
-    if (!share) return;
+    if (!share || notes.isPending) return;
     const before = share.include_notes;
-    setShare({ ...share, include_notes: include });
-    update.mutate({ token: share.token, body: { include_notes: include } }, {
-      onSuccess: next => setShare(current => current && { ...current, include_notes: next.include_notes }),
-      onError: cause => {
+    setShare(current => current && { ...current, include_notes: include });
+    notes.mutateAsync({ token: share.token, body: { include_notes: include } }).then(
+      next => setShare(current => current && { ...current, include_notes: next.include_notes }),
+      cause => {
         setShare(current => current && { ...current, include_notes: before });
         notify.error(cause, 'Not changed', 'Your notes setting could not be saved.');
       },
-    });
+    );
   };
   const reallyStop = () => {
     if (!share) return;
@@ -239,7 +243,7 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
         // While the link is created, the box shows the default it will get.
         checked={share ? share.include_notes : subject.kind === 'moment' && subject.hasNote}
         onChange={toggleNotes}
-        disabled={!ready}
+        disabled={!ready || notes.isPending}
       />
       <div className="flex flex-wrap gap-2">
         {shareFirst ? <>{shareButton(true)}{copyButton(false)}</> : <>{copyButton(true)}{shareButton(false)}</>}
