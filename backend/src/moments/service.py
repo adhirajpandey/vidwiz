@@ -13,7 +13,13 @@ from src.auth import service as auth_service
 from src.auth.models import User
 from src.config import settings
 from src.credits import service as credits_service
-from src.exceptions import BadRequestError, ConflictError, ForbiddenError, NotFoundError
+from src.exceptions import (
+    BadRequestError,
+    ConflictError,
+    ErrorCode,
+    ForbiddenError,
+    NotFoundError,
+)
 from src.internal import constants as internal_constants
 from src.internal.models import Task, TaskStatus
 from src.internal.scheduling import prepare_video
@@ -363,11 +369,20 @@ def save_from_share(
     at_seconds = None
     # Read before anything commits: the owner may delete the moment meanwhile.
     if share.kind == ShareKind.MOMENT:
-        at_seconds = db.execute(
-            select(Moment.at_seconds).where(Moment.id == share.moment_id)
-        ).scalar_one_or_none()
-        if at_seconds is None:
+        shared = db.execute(
+            select(Moment.at_seconds, Moment.ai_status).where(
+                Moment.id == share.moment_id
+            )
+        ).first()
+        if shared is None:
             raise NotFoundError("Share not found")
+        at_seconds, ai_status = shared
+        # The video's length can arrive after the moment was shared.
+        if shares_service.moment_past_end(db, ai_status, at_seconds, video_id):
+            raise ConflictError(
+                "This moment is past the video's end",
+                code=ErrorCode.MOMENT_UNRESOLVED,
+            )
 
     prepare_video(db, video_id)
     library_service.save_video(db, user_id, video_id)

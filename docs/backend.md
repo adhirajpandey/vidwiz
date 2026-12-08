@@ -125,9 +125,10 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   Concurrent creates wait on the same row locks (below) and resolve to one row;
   the indexes back that up (`INSERT ... ON CONFLICT DO NOTHING`, then read the
   winner). A token collision gets one retry.
-- **Creating.** A moment must be the caller's (`404`) and resolved
-  (`409 MOMENT_UNRESOLVED`); `include_notes` starts true only when it already
-  has a note. A video must be in the caller's library (`404`); `include_notes`
+- **Creating.** A moment must be the caller's (`404`), resolved, and within
+  its video: a moment flagged `invalid_timestamp`, or past the video's known
+  length, is `409 MOMENT_UNRESOLVED` too. `include_notes` starts true only when
+  it already has a note. A video must be in the caller's library (`404`); `include_notes`
   starts false, so a later moment's note never goes public by default. Sharing
   costs no credits.
 - **Shared mark.** The web app creates the share when its share sheet opens.
@@ -192,7 +193,10 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   `source = web`, no AI request, no note and no charge; its quote comes from
   the transcript with the capture window. A video share saves only the video
   (`200`, `{"kind": "video", "video_id"}`). Each save adds one to
-  `save_count`.
+  `save_count`. The video's length can arrive after a moment is shared. A
+  shared moment found past the end then still shows on the public read, but a
+  save of it is `409 MOMENT_UNRESOLVED` with nothing written, because its time
+  could not be captured and would not merge with an earlier save.
 
 ### Search
 - Stored transcripts are split into ~45-second passages in `transcript_chunks`

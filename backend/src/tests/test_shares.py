@@ -691,6 +691,59 @@ async def test_save_rejects_the_owner_ended_and_unknown_shares(
     assert save_counts(db_session, share) == 0
 
 
+def end_video_at(db_session, seconds: int) -> None:
+    """The video's length arrives, as metadata does after capture."""
+    video = db_session.scalar(select(Video).where(Video.video_id == VIDEO_ID))
+    video.video_metadata = {"duration": seconds}
+    moments_service.flag_invalid_captures(db_session, video)
+    db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_moment_past_the_video_end_cannot_be_shared(client, db_session, user):
+    flagged, _ = capture(db_session, user, at=100)
+    end_video_at(db_session, 50)
+    # Past the end by the known length, but not flagged: AI was already done.
+    unflagged, _ = capture(db_session, user, at=40)
+    unflagged.at_seconds = 60
+    db_session.commit()
+
+    for moment in (flagged, unflagged):
+        response = await client.post(
+            "/v2/shares", headers=auth_headers(user), json={"moment_id": moment.id}
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "MOMENT_UNRESOLVED"
+    assert db_session.scalar(select(func.count()).select_from(Share)) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_shared_moment_found_past_the_end_reads_but_cannot_be_saved(
+    client, db_session, user, other
+):
+    moment, _ = capture(db_session, user, at=100)
+    share = await share_moment(client, user, moment)
+    end_video_at(db_session, 50)
+
+    read = await client.get(f"/v2/public/shares/{share['token']}")
+    saved = await client.post(
+        f"/v2/shares/{share['token']}/save", headers=auth_headers(other)
+    )
+
+    assert read.status_code == 200
+    assert [m["at_seconds"] for m in read.json()["moments"]] == [100]
+    assert saved.status_code == 409
+    assert saved.json()["error"]["code"] == "MOMENT_UNRESOLVED"
+    assert db_session.get(LibraryItem, (other.id, VIDEO_ID)) is None
+    assert (
+        db_session.scalar(
+            select(func.count()).select_from(Moment).where(Moment.user_id == other.id)
+        )
+        == 0
+    )
+    assert save_counts(db_session, share) == 0
+
+
 def share_row(db_session, share: dict) -> Share:
     row = db_session.scalar(select(Share).where(Share.token == share["token"]))
     db_session.refresh(row)

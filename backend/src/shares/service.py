@@ -24,7 +24,7 @@ from src.shares.schemas import (
     ShareUpdate,
 )
 from src.videos.models import OverviewStatus, Video
-from src.videos.utils import video_duration
+from src.videos.utils import capture_past_end, video_duration
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 # Link marks need every shared row; nobody has anywhere near this many.
@@ -78,6 +78,11 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
         # and makes this a 404.
         moment = lock_moment(db, user_id, moment.id, video_id)
         _check_shareable(moment, video_id)
+        if moment_past_end(db, moment.ai_status, moment.at_seconds, video_id):
+            raise ConflictError(
+                "This moment is past the video's end",
+                code=ErrorCode.MOMENT_UNRESOLVED,
+            )
         target = {
             "kind": ShareKind.MOMENT,
             "moment_id": moment.id,
@@ -145,6 +150,20 @@ def _check_shareable(moment: Moment | None, video_id: str | None) -> None:
             "This moment's video is not resolved yet",
             code=ErrorCode.MOMENT_UNRESOLVED,
         )
+
+
+def moment_past_end(
+    db: Session, ai_status: AiStatus, at_seconds: int, video_id: str
+) -> bool:
+    """Flagged as past the video's end, or past it by the video's known duration.
+
+    Such a moment cannot be shared or saved from a share. Its time cannot be
+    captured, and `_find_nearby` skips it, so each save would add another.
+    """
+    if ai_status == AiStatus.INVALID_TIMESTAMP:
+        return True
+    metadata = db.scalar(select(Video.video_metadata).where(Video.video_id == video_id))
+    return capture_past_end(metadata, at_seconds)
 
 
 def lock_moment(
