@@ -93,13 +93,13 @@ def test_moment_preview_title_and_description_order():
     )
     bare = preview.compose(ShareKind.MOMENT, VIDEO_ID, "  ", "Riya", [moment()])
 
-    assert note.title == "How UPI settles at 12:34"
+    assert note.title == "12:34 · How UPI settles"
     assert note.description == "Riya: Listen to this"
     assert note.image_url == f"https://i.ytimg.com/vi/{VIDEO_ID}/hqdefault.jpg"
-    assert ai.title == "A moment on YouTube at 12:34"
+    assert ai.title == "12:34 · A moment on YouTube"
     assert ai.description == "AI"
     assert quote.description == "Said"
-    assert bare.title == "A moment on YouTube at 12:34"
+    assert bare.title == "12:34 · A moment on YouTube"
     assert bare.description == "Riya shared a moment."
 
 
@@ -140,3 +140,22 @@ def test_video_preview(count, description):
 def test_video_preview_without_a_title():
     result = preview.compose(ShareKind.VIDEO, VIDEO_ID, None, "Riya", [])
     assert result.title == "A video on YouTube"
+
+
+@pytest.mark.parametrize(
+    ("quote", "description"),
+    [
+        (">> so the bank", "so the bank"),
+        ("→ so the bank", "so the bank"),
+        ("[Dr. Pavlo] >> so  the\nbank [Applause]", "so the bank"),
+        ("[music]", "Riya shared a moment."),
+        (">> [music] \u200b", "Riya shared a moment."),
+        ("b\u200ba\u200cn\u200dk\ufeff", "bank"),
+        (">> " + "word " * 100, preview.clip("word " * 100)),
+    ],
+)
+def test_preview_cleans_caption_artifacts_without_changing_quote(quote, description):
+    captured = moment(quote=quote)
+    result = preview.compose(ShareKind.MOMENT, VIDEO_ID, None, "Riya", [captured])
+    assert result.description == description
+    assert captured.quote == quote

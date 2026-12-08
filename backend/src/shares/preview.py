@@ -4,6 +4,8 @@ The API composes it so one place holds the truncation and privacy rules; the
 web app's edge worker only writes it into the page's meta tags.
 """
 
+import re
+
 from src.shares.models import ShareKind
 from src.shares.schemas import PublicMoment, SharePreview
 
@@ -61,15 +63,13 @@ def compose(
     if kind == ShareKind.MOMENT:
         moment = moments[0]
         at = time_label(moment.at_seconds)
-        title = (
-            f"{video_title} at {at}" if video_title else f"A moment on YouTube at {at}"
-        )
+        title = f"{at} · {video_title or 'A moment on YouTube'}"
         note = _text(moment.note)
         description = (
             f"{name}: {note}"
             if note
             else _text(moment.ai_text)
-            or _text(moment.quote)
+            or _clean_quote(moment.quote)
             or f"{name} shared a moment."
         )
     else:
@@ -88,3 +88,10 @@ def compose(
 def _text(value: str | None) -> str | None:
     value = " ".join((value or "").split())
     return value or None
+
+
+def _clean_quote(value: str | None) -> str | None:
+    value = re.sub(r"[\u200b-\u200d\ufeff]", "", value or "")
+    value = re.sub(r"\[[^\]]*\]", "", value)
+    value = re.sub(r"(?m)^[ \t]*[>›»→➜➔-]+[ \t]*", "", value)
+    return _text(value)

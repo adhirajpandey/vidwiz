@@ -174,13 +174,16 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   and returns `204`; `404` when the share is not live.
 - **Preview text** (`shares/preview.py`), for the web app's Worker to write
   into the page's meta tags:
-  - Moment: title `{video title} at {m:ss or h:mm:ss}`, or
-    `A moment on YouTube at {time}` without a title. Description
+  - Moment: title `{m:ss or h:mm:ss} · {video title}`, or
+    `{time} · A moment on YouTube` without a title. Description
     `{name}: {note}` when the note is included, else the ready AI line, else
     the quote, else `{name} shared a moment.`
   - Video: title `{video title}` or `A video on YouTube`. Description
     `{name} shared {N} moments from this video.` (`1 moment`; `a video` when
     there are none).
+  - Preview quotes strip leading speaker arrows, bracketed caption tags and
+    zero-width characters before whitespace collapse and truncation. A quote
+    emptied by cleaning uses the fallback; the public `quote` stays unchanged.
   - Descriptions collapse whitespace and are cut at 200 characters on a word
     boundary, ending in `…`. The image is
     `https://i.ytimg.com/vi/{video_id}/hqdefault.jpg`.
