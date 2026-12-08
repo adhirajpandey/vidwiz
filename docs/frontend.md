@@ -20,15 +20,16 @@ Workers.
   the command palette, and the query client.
 - `src/features/<area>/`: pages and their components and queries:
   `home`, `library`, `search`, `video`, `ask`, `moments`, `chat`, `settings`,
-  `auth`, `landing`, `share-target` (the PWA share target). Pure helpers live
-  in their own `.ts` files so component files only export components.
+  `auth`, `landing`, `share-target` (the PWA share target), `shares` (shared
+  links). Pure helpers live in their own `.ts` files so component files only
+  export components.
 - `src/components/ui/`: small primitives (Button, Input, Tabs, Dialog, Menu,
   TimeChip, Thumbnail, EmptyState, ErrorState, Spinner, Toast).
 - `src/components/wiz/`: the chat thread, Markdown rendering with citations,
   and the YouTube player.
 - `src/api/`: the fetch wrapper, SSE reader, error normalization, types, and one
   module per backend domain (`moments`, `library`, `search`, `videos`,
-  `conversations`, `auth`, `payments`).
+  `conversations`, `auth`, `payments`, `shares`).
 - `src/hooks/`: `useWizChat` (chat transport and state), `useSignedIn`,
   `useProfile`, `useTheme`, `useNotify`, `useToast`.
 
@@ -57,8 +58,10 @@ Workers.
   seconds), `m` (highlight a moment), `c` (resume a conversation), `tab`
   (`moments`, `ask`, `transcript`, `overview`).
 - `/library`, `/search?q=`, `/ask` (`c` resumes, `q` asks once), `/settings`.
-- `/login`, `/signup` (`next` returns to an in-app path), `/share` (PWA share
-  target).
+- `/login`, `/signup` (`next` returns to an in-app path, and the links between
+  the two pages keep it), `/share` (PWA share target).
+- `/s/:token`: the public page for a shared moment or video. `save=1` saves it
+  once the visitor is signed in, then is removed.
 - `/privacy` and `/support`: public text pages that share
   `features/landing/DocPage.tsx`. The landing footer, the account menu, and
   Settings link to them. They are the privacy policy and support URLs for the
@@ -136,7 +139,8 @@ Workers.
   the fetch wrapper. `setToken` and `removeToken` sync the extension and emit an
   auth-change event that `useSignedIn` subscribes to. A `401` on an
   authenticated request triggers one session-expired notice and a redirect to
-  `/login`.
+  `/login`. A request made with `skipSessionExpiry` leaves its `401` to the
+  caller instead; the shared page's save uses it.
 - **Sign-in forms**: field errors are associated with their input and announced.
   Google sign-in shows Google's light rectangular button in both app themes.
   It enables FedCM button auto-selection so eligible returning users with an
@@ -240,6 +244,38 @@ Workers.
 - **Guests**: the landing page starts a guest conversation for a pasted link
   and opens the workspace on the Ask tab, at the link's start time (`t`) when
   it has one.
+- **Shared links**: `/s/:token` (`features/shares/SharedPage.tsx`) is public
+  and lazy-loaded. Signed out it renders in the public shell, signed in in the
+  app shell. From 1024px the player, title, channel, and a Watch on YouTube
+  link sit in a sticky left column, with the sharer's header, the moment, and
+  the actions on the right. On phones the player is pinned under the header,
+  as in the workspace.
+  - The page reads `GET /v2/public/shares/:token`, with the session when
+    there is one so the API can recognise the owner. Signed-in and signed-out
+    reads are cached separately. A `404` or a malformed token shows "This link
+    is no longer available".
+  - A moment share cues the player five seconds before the moment without
+    playing it (`YouTubePlayer`'s `start`). Play the moment plays from there
+    and then reads Play again. Time chips seek with the workspace's lead-in.
+    A video share lists the sharer's moments, each seeking the player, and the
+    overview once it's ready.
+  - When YouTube reports the video removed, private, or blocked from embedding
+    (errors 100, 101, and 150, through `onUnavailable`), the page says it
+    doesn't play here and Watch on YouTube becomes the main action. The
+    player skips its own notice.
+  - Save to VidWiz saves at once when signed in and becomes a Saved · Open
+    link. Signed out it goes to `/signup?next=` with `/s/:token?save=1`; back
+    on the page the save runs once and `save` is removed with a replace. A
+    `401` on the save clears the session and goes to `/login` with the same
+    `next`.
+  - Ask about this video opens the video page on its Ask tab. For signed-out
+    visitors it first sets a guest session ID, which the video page needs.
+  - One open is counted per tab (`share-viewed:<token>` in session storage)
+    after the page has been visible for two seconds in a row. The owner's
+    visits are never counted, and the owner sees "This is your link" instead
+    of Save.
+  - Notes are plain text with their line breaks, and links in them aren't
+    clickable. The footer's Report link emails support with the link.
 - **Search links**: moment hits open Moments at the saved moment as an arrival;
   passage hits open Transcript. Playback requests made before player setup
   are queued and retain the existing lead-in and autoplay fallback.
@@ -329,13 +365,26 @@ navigation with Strict Mode enabled.
 ### Cloudflare routing
 
 `src/worker.ts` selects the built HTML through the `ASSETS` binding in
-`wrangler.jsonc`. It does not render React or contact the backend at runtime.
+`wrangler.jsonc`. It does not render React. Shared links are the only route
+that calls the API at runtime, for their chat app previews.
 
 - `/`, `/support`, and `/privacy` serve their public HTML. Trailing-slash and
   `.html` variants redirect permanently to the canonical path.
 - Login, signup, library, search, Ask, settings, share, and `/v/:videoId` serve
   the client-only shell with an `X-Robots-Tag: noindex, follow` header. Query
   parameters remain in the browser URL for React to use.
+- `/s/<token>` (11 URL-safe characters, case-sensitive) reads
+  `${API_ORIGIN}/v2/public/shares/<token>` with the `X-Share-Preview-Key`
+  header and a 1.5-second timeout. Cloudflare caches the answer for 60
+  seconds, or 30 for a `404`, so an ended link can keep its preview for up to
+  a minute. `HTMLRewriter` writes the preview's title, description, image and
+  image size into the shell's tags, overwriting `Seo`'s fallback tags in place
+  and adding `og:url`. An ended link returns 404 with "Link unavailable" tags.
+  A timeout, network error, `429`, `5xx`, or missing configuration serves the
+  default shell with 200 and logs `share_preview_fallback` with the reason;
+  the page then loads the share itself. A malformed token returns 404 without
+  an API request, and a trailing slash redirects. Every share response sends
+  `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-cache`.
 - Legacy routes redirect permanently, preserving query parameters. Old
   `/wiz/:videoId` links select the Ask tab.
 - Unknown paths return the rendered not-found page with HTTP 404. React also
@@ -345,6 +394,12 @@ navigation with Strict Mode enabled.
   bypass the Worker. Vite fingerprints imported recordings, posters, and fonts
   under `/assets/`; `public/_headers` gives that directory a one-year immutable
   browser cache. HTML still revalidates and supports GET and HEAD.
+
+`API_ORIGIN` is a var in `wrangler.jsonc`. `SHARE_PREVIEW_KEY` is a Worker
+secret with the same value as the API's setting, set with
+`wrangler secret put SHARE_PREVIEW_KEY`; it lets preview reads skip the API's
+public rate limit. Without either value, shared links keep working with the
+default preview.
 
 The blanket SPA fallback is disabled. Deploy `wrangler.jsonc`, the Worker,
 and the generated assets together through the existing frontend workflow.
@@ -363,6 +418,9 @@ pages pass the result to `Seo`, and signed-in pages use `PageTitle`.
 - A library chat is named by its first question, shortened, and keeps that
   name through follow-ups. A new chat is `Ask your library · VidWiz`.
 - Search uses `"<query>" · Search · VidWiz` with curly quotes.
+- A shared link uses `<video title> · Shared moment · VidWiz` or
+  `<video title> · Shared video · VidWiz`, and `Link unavailable · VidWiz`
+  once it has ended.
 
 Chat controls are called **New chat** and **Chat history** everywhere.
 Library Ask lists its chats in a sidebar on wide screens. Below 1024px the
