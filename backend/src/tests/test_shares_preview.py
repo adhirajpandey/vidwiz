@@ -164,6 +164,12 @@ def test_video_preview_without_a_title():
         ("[music]", "Riya shared a moment."),
         (">> [music] \u200b", "Riya shared a moment."),
         ("b\u200ba\u200cn\u200dk\ufeff", "bank"),
+        ("- so the bank", "so the bank"),
+        ("-10 degrees is the threshold", "-10 degrees is the threshold"),
+        (
+            "Use array[index] to retrieve the value",
+            "Use array[index] to retrieve the value",
+        ),
         (">> " + "word " * 100, preview.clip("word " * 100)),
     ],
 )

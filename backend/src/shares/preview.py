@@ -111,6 +111,8 @@ def _text(value: str | None) -> str | None:
 
 def _clean_quote(value: str | None) -> str | None:
     value = re.sub(r"[\u200b-\u200d\ufeff]", "", value or "")
-    value = re.sub(r"\[[^\]]*\]", "", value)
-    value = re.sub(r"(?m)^[ \t]*[>›»→➜➔-]+[ \t]*", "", value)
+    # Caption tags stand alone, like "[music]" or "[Dr. Pavlo]"; "array[index]" stays.
+    value = re.sub(r"(?<!\S)\[[^\]\n]{1,40}\](?!\w)", "", value)
+    # Speaker arrows: ">>" as is, a single mark only before a space, so "-10" keeps its sign.
+    value = re.sub(r"(?m)^[ \t]*(?:>{2,}|[>›»→➜➔-](?=[ \t]))[ \t]*", "", value)
     return _text(value)
