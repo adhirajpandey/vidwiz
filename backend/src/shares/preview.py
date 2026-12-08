@@ -12,9 +12,15 @@ SHARER_NAME_LIMIT = 40
 
 
 def sharer_name(name: str | None) -> str:
-    """The first word of the sharer's name. Never their full name or email."""
+    """The first word of the sharer's name. Never their full name or email.
+
+    A name that starts with an email address, which some accounts use as their
+    name, gives "Someone".
+    """
     words = (name or "").split()
-    return words[0][:SHARER_NAME_LIMIT] if words else "Someone"
+    if not words or "@" in words[0]:
+        return "Someone"
+    return words[0][:SHARER_NAME_LIMIT]
 
 
 def time_label(seconds: int) -> str:

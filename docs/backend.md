@@ -159,10 +159,10 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   share, which also hides whether it exists.
 - **Public read.** `GET /v2/public/shares/{token}` returns `kind`,
   `sharer_name` (first word of the owner's name, at most 40 characters,
-  `Someone` if empty), `viewer_is_owner`, `created_at`, `video` (`video_id`,
-  `title`, `channel`, `duration_seconds`, and `overview` with `summary` and
-  `key_points` for a video share once the overview is ready), `moments`, and
-  `preview`. A moment share has one moment; a video share lists up to 200 of
+  `Someone` if empty or an email address), `viewer_is_owner`, `created_at`,
+  `video` (`video_id`, `title`, `channel`, `duration_seconds`, and `overview`
+  with `summary` and `key_points` for a video share once the overview is
+  ready), `moments`, and `preview`. A moment share has one moment; a video share lists up to 200 of
   the owner's moments by `at_seconds`. Each moment has `at_seconds`, `quote`,
   `quote_start_seconds`, `ai_text` (only when ready) and `note` (only when
   notes are included). The response has its own models, never `MomentRead` or

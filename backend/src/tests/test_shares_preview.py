@@ -43,6 +43,9 @@ def test_time_label(seconds, label):
         ("   ", "Someone"),
         (None, "Someone"),
         ("A" * 50 + " B", "A" * 40),
+        ("riya@example.com", "Someone"),
+        ("riya@example.com Sharma", "Someone"),
+        ("@riya", "Someone"),
     ],
 )
 def test_sharer_name_is_the_first_word(name, first):
