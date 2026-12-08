@@ -1,20 +1,25 @@
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import delete, event, func, inspect, select, text
 from sqlalchemy.orm import sessionmaker
 
+from src import transcripts
 from src.auth import service as auth_service
+from src.config import settings
 from src.library.models import LibraryItem
-from src.moments.models import CaptureSource, Moment
+from src.moments import service as moments_service
+from src.moments.models import AiStatus, CaptureSource, Moment
 from src.shares import service as shares_service
 from src.shares.models import Share
 from src.shares.schemas import ShareCreate
-from src.tests.test_moments import VIDEO_ID, auth_headers, capture
-from src.videos.models import Video
+from src.tests.test_moments import TRANSCRIPT, VIDEO_ID, auth_headers, capture
+from src.videos.models import OverviewStatus, TranscriptStatus, Video
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 SHARE_KEYS = {
@@ -27,6 +32,17 @@ SHARE_KEYS = {
     "created_at",
     "shared_at",
 }
+
+
+@pytest.fixture
+def transcript_ready(db_session, monkeypatch):
+    db_session.add(
+        Video(
+            video_id=VIDEO_ID, title="Indexes", transcript_status=TranscriptStatus.READY
+        )
+    )
+    db_session.flush()
+    monkeypatch.setattr(transcripts, "load_transcript", lambda _video_id: TRANSCRIPT)
 
 
 @pytest.fixture
@@ -342,3 +358,259 @@ def test_concurrent_creates_resolve_to_one_live_share(engine):
                 text("DELETE FROM credits_ledger WHERE user_id = :u"), {"u": user_id}
             )
             connection.execute(text("DELETE FROM users WHERE id = :u"), {"u": user_id})
+
+
+PUBLIC_KEYS = {
+    "kind",
+    "sharer_name",
+    "viewer_is_owner",
+    "created_at",
+    "video",
+    "moments",
+    "preview",
+}
+PUBLIC_VIDEO_KEYS = {
+    "video_id",
+    "title",
+    "channel",
+    "duration_seconds",
+    "overview",
+}
+PUBLIC_MOMENT_KEYS = {"at_seconds", "quote", "quote_start_seconds", "ai_text", "note"}
+
+
+def seed_video_details(db_session, **fields):
+    video = db_session.scalar(select(Video).where(Video.video_id == VIDEO_ID))
+    for name, value in fields.items():
+        setattr(video, name, value)
+    db_session.flush()
+    return video
+
+
+@pytest.mark.asyncio
+async def test_public_moment_share_exposes_only_public_fields(
+    client, db_session, user, transcript_ready
+):
+    user.name = "Riya Sharma"
+    seed_video_details(
+        db_session, video_metadata={"uploader": " Index Talks ", "duration": 754}
+    )
+    moment, _ = capture(db_session, user, at=100, note="Worth hearing")
+    moments_service.save_ai_text(db_session, moment, "Column order decides use")
+    share = await share_moment(client, user, moment)
+
+    response = await client.get(f"/v2/public/shares/{share['token']}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == PUBLIC_KEYS
+    assert set(body["video"]) == PUBLIC_VIDEO_KEYS
+    assert set(body["preview"]) == {"title", "description", "image_url"}
+    assert [set(item) for item in body["moments"]] == [PUBLIC_MOMENT_KEYS]
+    assert body["kind"] == "moment"
+    assert body["sharer_name"] == "Riya"
+    assert body["viewer_is_owner"] is False
+    assert body["video"] == {
+        "video_id": VIDEO_ID,
+        "title": "Indexes",
+        "channel": "Index Talks",
+        "duration_seconds": 754,
+        "overview": None,
+    }
+    assert body["moments"] == [
+        {
+            "at_seconds": 100,
+            "quote": moment.quote,
+            "quote_start_seconds": moment.quote_start_seconds,
+            "ai_text": "Column order decides use",
+            "note": "Worth hearing",
+        }
+    ]
+    assert body["preview"] == {
+        "title": "Indexes at 1:40",
+        "description": "Riya: Worth hearing",
+        "image_url": f"https://i.ytimg.com/vi/{VIDEO_ID}/hqdefault.jpg",
+    }
+    assert user.email not in response.text
+    assert "Sharma" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_public_read_hides_excluded_note_and_unready_ai(
+    client, db_session, user, transcript_ready
+):
+    moment, _ = capture(db_session, user, at=100, note="Private thought")
+    moment.ai_text = "Draft line"
+    moment.ai_status = AiStatus.FAILED
+    db_session.flush()
+    share = await share_moment(client, user, moment)
+    await client.patch(
+        f"/v2/shares/{share['token']}",
+        headers=auth_headers(user),
+        json={"include_notes": False},
+    )
+
+    body = (await client.get(f"/v2/public/shares/{share['token']}")).json()
+
+    assert body["moments"][0]["note"] is None
+    assert body["moments"][0]["ai_text"] is None
+    assert body["preview"]["description"] == moment.quote
+    assert "Private thought" not in str(body)
+    assert "Draft line" not in str(body)
+
+
+@pytest.mark.asyncio
+async def test_public_video_share_lists_the_owners_moments_in_order(
+    client, db_session, user, other
+):
+    later, _ = capture(db_session, user, at=300, note="third")
+    capture(db_session, user, at=100, note="first")
+    capture(db_session, user, at=200)
+    capture(db_session, other, at=150, note="not theirs")
+    share = await share_video(client, user)
+    url = f"/v2/public/shares/{share['token']}"
+
+    pending = (await client.get(url)).json()
+    seed_video_details(
+        db_session,
+        overview_status=OverviewStatus.READY,
+        summary="How indexes work",
+        miscellaneous_data={
+            "key_points": [
+                {"text": "Order matters", "start_seconds": 95, "end_seconds": 105}
+            ],
+            "suggested_questions": ["a", "b", "c"],
+        },
+    )
+    ready = (await client.get(url)).json()
+    moment_share = await share_moment(client, user, later)
+    on_moment_share = (
+        await client.get(f"/v2/public/shares/{moment_share['token']}")
+    ).json()
+
+    assert pending["kind"] == "video"
+    assert [item["at_seconds"] for item in pending["moments"]] == [100, 200, 300]
+    assert all(item["note"] is None for item in pending["moments"])
+    assert pending["video"]["overview"] is None
+    assert pending["preview"]["title"] == "A video on YouTube"
+    assert pending["preview"]["description"] == "Test shared 3 moments from this video."
+    assert ready["video"]["overview"] == {
+        "summary": "How indexes work",
+        "key_points": [
+            {"text": "Order matters", "start_seconds": 95, "end_seconds": 105}
+        ],
+    }
+    assert on_moment_share["video"]["overview"] is None
+
+
+@pytest.mark.asyncio
+async def test_viewer_is_owner_only_for_the_owners_session(
+    client, db_session, user, other
+):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+    url = f"/v2/public/shares/{share['token']}"
+    expired = jwt.encode(
+        {"user_id": user.id, "exp": datetime.now(timezone.utc) - timedelta(hours=1)},
+        settings.secret_key,
+        algorithm="HS256",
+    )
+    _, api_token = auth_service.create_api_token(db_session, user.id, "Phone")
+
+    as_owner = await client.get(url, headers=auth_headers(user))
+    as_other = await client.get(url, headers=auth_headers(other))
+    signed_out = await client.get(url)
+    signed_out_variants = [
+        await client.get(url, headers=headers)
+        for headers in (
+            {"Authorization": "Bearer not-a-jwt"},
+            {"Authorization": f"Bearer {expired}"},
+            {"Authorization": f"Bearer {api_token}"},
+            {"X-Guest-Session-ID": "guest-123"},
+        )
+    ]
+    views = await client.post(f"{url}/views", headers={"Authorization": "Bearer x"})
+
+    assert as_owner.json()["viewer_is_owner"] is True
+    assert as_other.json()["viewer_is_owner"] is False
+    assert signed_out.json()["viewer_is_owner"] is False
+    for response in signed_out_variants:
+        assert response.status_code == 200
+        assert response.json()["viewer_is_owner"] is False
+    assert views.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_malformed_token_is_not_found_without_a_query(client, engine):
+    statements = []
+
+    def record(_conn, _cursor, statement, *_):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        responses = [
+            await client.get("/v2/public/shares/short"),
+            await client.get("/v2/public/shares/abcdefghij!"),
+            await client.get("/v2/public/shares/abcdefghijkl"),
+            await client.post("/v2/public/shares/short/views"),
+        ]
+        malformed_statements = list(statements)
+        unknown = await client.get("/v2/public/shares/abcdefghijk")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert [response.status_code for response in responses] == [404] * 4
+    assert malformed_statements == []
+    # A well-formed unknown token is looked up, which shows the listener works.
+    assert unknown.status_code == 404
+    assert statements
+
+
+@pytest.mark.asyncio
+async def test_video_share_is_not_live_once_the_video_leaves_the_library(
+    client, db_session, user
+):
+    capture(db_session, user)
+    share = await share_video(client, user)
+    # The removal path ends shares; this covers a share made while it ran.
+    db_session.execute(
+        delete(LibraryItem).where(
+            LibraryItem.user_id == user.id, LibraryItem.video_id == VIDEO_ID
+        )
+    )
+    url = f"/v2/public/shares/{share['token']}"
+
+    assert (await client.get(url)).status_code == 404
+    assert (await client.post(f"{url}/views")).status_code == 404
+    patched = await client.patch(
+        f"/v2/shares/{share['token']}",
+        headers=auth_headers(user),
+        json={"shared": True},
+    )
+    assert patched.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_views_count_live_shares_and_never_the_owner(
+    client, db_session, user, other
+):
+    moment, _ = capture(db_session, user)
+    share = await share_moment(client, user, moment)
+    url = f"/v2/public/shares/{share['token']}"
+
+    await client.get(url)
+    await client.get(url, headers=auth_headers(other))
+    signed_out = await client.post(f"{url}/views")
+    by_other = await client.post(f"{url}/views", headers=auth_headers(other))
+    by_owner = await client.post(f"{url}/views", headers=auth_headers(user))
+    await client.delete(f"/v2/shares/{share['token']}", headers=auth_headers(user))
+    after_end = await client.post(f"{url}/views")
+
+    assert signed_out.status_code == 204
+    assert by_other.status_code == 204
+    assert by_owner.status_code == 204
+    assert after_end.status_code == 404
+    row = db_session.get(Share, _share_id(db_session, share))
+    db_session.refresh(row)
+    assert row.view_count == 2

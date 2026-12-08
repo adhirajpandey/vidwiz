@@ -6,17 +6,31 @@ from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from src.auth.models import User
 from src.exceptions import ConflictError, ErrorCode, NotFoundError
 from src.library.models import LibraryItem
-from src.moments.models import Moment, ResolveStatus
+from src.moments.models import AiStatus, Moment, ResolveStatus
+from src.shares import preview
 from src.shares.models import Share, ShareKind
-from src.shares.schemas import ShareCreate, ShareUpdate
+from src.shares.schemas import (
+    PublicKeyPoint,
+    PublicMoment,
+    PublicOverview,
+    PublicShareRead,
+    PublicVideo,
+    ShareCreate,
+    ShareUpdate,
+)
+from src.videos.models import OverviewStatus, Video
+from src.videos.utils import video_duration
 
 logger = logging.getLogger(__name__)
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 # Link marks need every shared row; nobody has anywhere near this many.
 LIST_LIMIT = 1000
+# Moments listed on a video share, in video order.
+VIDEO_MOMENTS_LIMIT = 200
 
 
 def valid_token(token: str) -> bool:
@@ -182,3 +196,94 @@ def _end(db: Session, *conditions) -> list:
             .execution_options(synchronize_session=False)
         ).all()
     )
+
+
+def public_read(db: Session, token: str, viewer_id: int | None) -> PublicShareRead:
+    """What anyone with the link sees, read live. Never counts a view.
+
+    Only the video, the shared moments' times, quotes and ready AI lines, notes
+    when included, and the sharer's first name. No internal IDs.
+    """
+    row = None
+    if valid_token(token):
+        row = db.execute(
+            select(Share, User.name, Video)
+            .join(User, User.id == Share.user_id)
+            .join(Video, Video.video_id == Share.video_id)
+            .where(Share.token == token, is_live())
+        ).first()
+    if row is None:
+        raise NotFoundError("Share not found")
+    share, owner_name, video = row
+
+    if share.kind == ShareKind.MOMENT:
+        query = select(Moment).where(Moment.id == share.moment_id)
+    else:
+        query = (
+            select(Moment)
+            .where(Moment.user_id == share.user_id, Moment.video_id == share.video_id)
+            .order_by(Moment.at_seconds.asc(), Moment.id.asc())
+            .limit(VIDEO_MOMENTS_LIMIT)
+        )
+    moments = [
+        PublicMoment(
+            at_seconds=moment.at_seconds,
+            quote=moment.quote,
+            quote_start_seconds=moment.quote_start_seconds,
+            ai_text=moment.ai_text if moment.ai_status == AiStatus.READY else None,
+            note=moment.note if share.include_notes else None,
+        )
+        for moment in db.execute(query).scalars()
+    ]
+    overview = None
+    if share.kind == ShareKind.VIDEO and video.overview_status == OverviewStatus.READY:
+        overview = PublicOverview(
+            summary=video.summary,
+            key_points=[
+                PublicKeyPoint.model_validate(point) for point in video.key_points or []
+            ],
+        )
+    name = preview.sharer_name(owner_name)
+    return PublicShareRead(
+        kind=share.kind.value,
+        sharer_name=name,
+        viewer_is_owner=viewer_id is not None and viewer_id == share.user_id,
+        created_at=share.created_at,
+        video=PublicVideo(
+            video_id=video.video_id,
+            title=video.title,
+            channel=_channel(video),
+            duration_seconds=video_duration(video.video_metadata),
+            overview=overview,
+        ),
+        moments=moments,
+        preview=preview.compose(share.kind, video.video_id, video.title, name, moments),
+    )
+
+
+def _channel(video: Video) -> str | None:
+    uploader = (video.video_metadata or {}).get("uploader")
+    if isinstance(uploader, str) and uploader.strip():
+        return uploader.strip()
+    return None
+
+
+def count_view(db: Session, token: str, viewer_id: int | None) -> None:
+    """Count one open of a live share, unless the owner opened it."""
+    if not valid_token(token):
+        raise NotFoundError("Share not found")
+    live = (Share.token == token, is_live())
+    not_owner = () if viewer_id is None else (Share.user_id != viewer_id,)
+    counted = db.execute(
+        update(Share)
+        .where(*live, *not_owner)
+        .values(view_count=Share.view_count + 1)
+        .returning(Share.id)
+        .execution_options(synchronize_session=False)
+    ).scalar_one_or_none()
+    if counted is not None:
+        db.commit()
+        return
+    # Nothing counted: the owner's own visit, or the share is not live.
+    if db.execute(select(Share.id).where(*live)).scalar_one_or_none() is None:
+        raise NotFoundError("Share not found")

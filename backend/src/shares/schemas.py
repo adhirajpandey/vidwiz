@@ -51,3 +51,54 @@ class ShareRead(ApiModel):
 
 class ShareList(ApiModel):
     items: list[ShareRead]
+
+
+# The public page's response. Its own models, never MomentRead or VideoRead, so a
+# field added there later cannot reach a share link. A test pins the keys.
+
+
+class PublicKeyPoint(ApiModel):
+    text: str
+    start_seconds: float
+    end_seconds: float
+
+
+class PublicOverview(ApiModel):
+    summary: str | None
+    key_points: list[PublicKeyPoint]
+
+
+class PublicVideo(ApiModel):
+    video_id: str
+    title: str | None
+    channel: str | None
+    duration_seconds: float | None
+    overview: PublicOverview | None = Field(
+        description="Video shares only, once the overview is ready"
+    )
+
+
+class PublicMoment(ApiModel):
+    at_seconds: int
+    quote: str | None
+    quote_start_seconds: int | None
+    ai_text: str | None = Field(description="Only when the AI line is ready")
+    note: str | None = Field(description="Only when the sharer includes notes")
+
+
+class SharePreview(ApiModel):
+    """Chat app preview text, composed by the API for the edge worker."""
+
+    title: str
+    description: str
+    image_url: str
+
+
+class PublicShareRead(ApiModel):
+    kind: Literal["moment", "video"]
+    sharer_name: str = Field(description="First word of the sharer's name")
+    viewer_is_owner: bool
+    created_at: datetime
+    video: PublicVideo
+    moments: list[PublicMoment]
+    preview: SharePreview

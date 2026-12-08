@@ -4,11 +4,17 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import AfterValidator
 from sqlalchemy.orm import Session
 
-from src.auth.dependencies import get_current_user_id
+from src.auth.dependencies import get_current_user_id, get_optional_user_id
 from src.database import get_db
 from src.exceptions import BadRequestError
 from src.shares import service as shares_service
-from src.shares.schemas import ShareCreate, ShareList, ShareRead, ShareUpdate
+from src.shares.schemas import (
+    PublicShareRead,
+    ShareCreate,
+    ShareList,
+    ShareRead,
+    ShareUpdate,
+)
 from src.videos.utils import normalize_youtube_video_id
 
 router = APIRouter(prefix="/v2", tags=["Shares"])
@@ -85,4 +91,34 @@ def stop_share(
     user_id: int = Depends(get_current_user_id),
 ) -> Response:
     shares_service.stop(db, user_id, token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/public/shares/{token}",
+    response_model=PublicShareRead,
+    description=(
+        "What anyone with the link sees, read live. Signed in or not; an invalid "
+        "session counts as signed out, never 401. Never counts a view."
+    ),
+)
+def read_public_share(
+    token: str,
+    db: Session = Depends(get_db),
+    viewer_id: int | None = Depends(get_optional_user_id),
+) -> PublicShareRead:
+    return shares_service.public_read(db, token, viewer_id)
+
+
+@router.post(
+    "/public/shares/{token}/views",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description="Count one open of the link. The owner's own visits are not counted.",
+)
+def count_share_view(
+    token: str,
+    db: Session = Depends(get_db),
+    viewer_id: int | None = Depends(get_optional_user_id),
+) -> Response:
+    shares_service.count_view(db, token, viewer_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
