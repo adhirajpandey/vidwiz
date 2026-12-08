@@ -66,6 +66,56 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
     True when the share was made. A moment share includes the note only when the
     moment already has one; a video share starts without notes.
     """
+    target, include_notes = _lock_target(db, user_id, payload)
+
+    existing = _find_live(db, user_id, target)
+    if existing is not None:
+        db.commit()  # Releases the locks.
+        return existing, False
+    # Release validation locks and the transaction before network I/O, then
+    # revalidate: the owner may delete the target while the request runs.
+    video_id = target["video_id"]
+    db.commit()
+    preview_image = preview.select_image(video_id)
+    target, include_notes = _lock_target(db, user_id, payload)
+    if target["video_id"] != video_id:
+        raise ConflictError(
+            "This moment's video is not resolved yet", code=ErrorCode.MOMENT_UNRESOLVED
+        )
+    existing = _find_live(db, user_id, target)
+    if existing is not None:
+        db.commit()
+        return existing, False
+    # One retry, for a token collision.
+    for _ in range(2):
+        # Any unique conflict inserts nothing: a concurrent request made the
+        # live share first (the partial indexes), or the token was taken.
+        share_id = db.execute(
+            insert(Share)
+            .values(
+                token=_new_token(),
+                user_id=user_id,
+                include_notes=include_notes,
+                preview_image=preview_image,
+                **target,
+            )
+            .on_conflict_do_nothing()
+            .returning(Share.id)
+        ).scalar_one_or_none()
+        if share_id is not None:
+            db.commit()
+            share = db.get(Share, share_id)
+            _log_change("created", share.id, share.user_id, share.kind, share.video_id)
+            return share, True
+        existing = _find_live(db, user_id, target)
+        if existing is not None:
+            db.commit()
+            return existing, False
+    raise RuntimeError("Could not allocate a share token")
+
+
+def _lock_target(db: Session, user_id: int, payload: ShareCreate) -> tuple[dict, bool]:
+    """Validate with library-then-moment locks held until commit."""
     if payload.moment_id is not None:
         moment = db.execute(
             select(Moment).where(
@@ -101,35 +151,7 @@ def create(db: Session, user_id: int, payload: ShareCreate) -> tuple[Share, bool
         }
         include_notes = False
 
-    existing = _find_live(db, user_id, target)
-    if existing is not None:
-        db.commit()  # Releases the locks.
-        return existing, False
-    # One retry, for a token collision.
-    for _ in range(2):
-        # Any unique conflict inserts nothing: a concurrent request made the
-        # live share first (the partial indexes), or the token was taken.
-        share_id = db.execute(
-            insert(Share)
-            .values(
-                token=_new_token(),
-                user_id=user_id,
-                include_notes=include_notes,
-                **target,
-            )
-            .on_conflict_do_nothing()
-            .returning(Share.id)
-        ).scalar_one_or_none()
-        if share_id is not None:
-            db.commit()
-            share = db.get(Share, share_id)
-            _log_change("created", share.id, share.user_id, share.kind, share.video_id)
-            return share, True
-        existing = _find_live(db, user_id, target)
-        if existing is not None:
-            db.commit()
-            return existing, False
-    raise RuntimeError("Could not allocate a share token")
+    return target, include_notes
 
 
 def _check_shareable(moment: Moment | None, video_id: str | None) -> None:
@@ -427,7 +449,9 @@ def public_read(db: Session, token: str, viewer_id: int | None) -> PublicShareRe
             overview=overview,
         ),
         moments=moments,
-        preview=preview.compose(share.kind, video.video_id, video.title, name, moments),
+        preview=preview.compose(
+            share.kind, video.video_id, video.title, name, moments, share.preview_image
+        ),
     )
 
 

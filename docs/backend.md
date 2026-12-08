@@ -185,8 +185,18 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
     zero-width characters before whitespace collapse and truncation. A quote
     emptied by cleaning uses the fallback; the public `quote` stays unchanged.
   - Descriptions collapse whitespace and are cut at 200 characters on a word
-    boundary, ending in `…`. The image is
-    `https://i.ytimg.com/vi/{video_id}/hqdefault.jpg`.
+    boundary, ending in `…`.
+  - Creating a share makes one outbound HEAD request to YouTube's image host,
+    `https://i.ytimg.com/vi/{video_id}/hq720.jpg`, with a 1.5-second timeout and
+    no retries. A 200 selects `hq720` (1280×720); any other status or request
+    failure selects `mqdefault` (320×180). The choice is stored on the share;
+    finding an existing share before creation or reading its preview makes no
+    image request. Concurrent creators can each probe before one inserts; the
+    other returns the winner's stored choice.
+    `preview` includes `image_url`, `image_width` and `image_height`.
+  - The image request holds no database transaction or row locks. Creation
+    rechecks the target and existing share under library-then-moment locks
+    afterwards, so deletion during the request still prevents insertion.
 - **Saving.** `POST /v2/shares/{token}/save` (any signed-in user except the
   owner, who gets `409 OWN_SHARE`; `404` when not live) saves the video to the
   recipient's library and schedules missing transcript or metadata tasks, as a

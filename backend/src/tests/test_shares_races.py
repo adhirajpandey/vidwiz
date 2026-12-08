@@ -249,7 +249,8 @@ def test_create_returns_the_live_share_a_conflicting_insert_made(engine, saved):
         fired.append(True)
         cursor.execute(
             "INSERT INTO shares (token, user_id, kind, moment_id, video_id, "
-            "include_notes) VALUES ('winnertoken', %s, 'moment', %s, %s, false)",
+            "include_notes, preview_image) VALUES "
+            "('winnertoken', %s, 'moment', %s, %s, false, 'hq720')",
             (saved.user_id, saved.moment_id, saved.video_id),
         )
 
@@ -285,3 +286,36 @@ def test_a_public_read_racing_the_moment_delete_is_a_404(engine, saved):
         finally:
             event.remove(engine, "before_cursor_execute", delete_first)
     assert fired == [True]
+
+
+@pytest.mark.parametrize("kind", ["moment", "video"])
+@pytest.mark.parametrize("remove_during_probe", [False, True])
+def test_image_probe_has_no_transaction_and_rechecks_target(
+    saved, thumbnail_head, kind, remove_during_probe
+):
+    with saved.session() as db:
+
+        def probe(*_args, **_kwargs):
+            assert not db.in_transaction()
+            # A separate committed delete must finish while the probe runs.
+            if remove_during_probe:
+                remove_video(saved)
+            return thumbnail_head.return_value
+
+        thumbnail_head.side_effect = probe
+        target = (
+            {"moment_id": saved.moment_id}
+            if kind == "moment"
+            else {"video_id": saved.video_id}
+        )
+        if remove_during_probe:
+            with pytest.raises(NotFoundError):
+                shares_service.create(db, saved.user_id, ShareCreate(**target))
+            assert shares_of(saved) == []
+        else:
+            share, created = shares_service.create(
+                db, saved.user_id, ShareCreate(**target)
+            )
+            assert created is True
+            assert share.preview_image == "hq720"
+        thumbnail_head.assert_called_once()

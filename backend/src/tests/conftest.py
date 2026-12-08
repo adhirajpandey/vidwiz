@@ -1,5 +1,6 @@
 from collections.abc import Generator
 import os
+from unittest.mock import Mock
 from pathlib import Path
 
 import boto3
@@ -91,6 +92,15 @@ def setup_settings() -> None:
     ]
     settings.openrouter_api_key = "test-openrouter-key"
     settings.share_preview_key = "test-share-preview-key"
+
+
+@pytest.fixture(autouse=True)
+def thumbnail_head(monkeypatch):
+    from src.shares import preview
+
+    head = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr(preview.requests, "head", head)
+    return head
 
 
 @pytest.fixture(autouse=True)

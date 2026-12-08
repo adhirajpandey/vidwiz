@@ -36,6 +36,7 @@ def upgrade() -> None:
             moment_id     integer          REFERENCES moments(id)      ON DELETE SET NULL,
             video_id      text    NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE,
             include_notes boolean NOT NULL,
+            preview_image text NOT NULL CHECK (preview_image IN ('hq720', 'mqdefault')),
             view_count    integer NOT NULL DEFAULT 0,
             save_count    integer NOT NULL DEFAULT 0,
             created_at    timestamp with time zone NOT NULL DEFAULT now(),

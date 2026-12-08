@@ -37,6 +37,7 @@ class Share(Base):
     video_id: Mapped[str] = mapped_column(
         ForeignKey("videos.video_id", ondelete="CASCADE"), nullable=False
     )
+    preview_image: Mapped[str] = mapped_column(Text, nullable=False)
     include_notes: Mapped[bool] = mapped_column(nullable=False)
     view_count: Mapped[int] = mapped_column(nullable=False, server_default="0")
     save_count: Mapped[int] = mapped_column(nullable=False, server_default="0")

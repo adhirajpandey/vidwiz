@@ -110,6 +110,11 @@ def test_migration_adds_and_drops_the_shares_table(engine):
             assert not indexes["shares_user_live"]["unique"]
             checks = {check["name"] for check in schema.get_check_constraints("shares")}
             assert "shares_kind_target" in checks
+            assert "shares_preview_image_check" in checks
+            columns = {
+                column["name"]: column for column in schema.get_columns("shares")
+            }
+            assert columns["preview_image"]["nullable"] is False
             assert share_triggers(connection) == {
                 "library_items_end_shares",
                 "moments_end_shares",
@@ -375,7 +380,13 @@ async def test_public_moment_share_exposes_only_public_fields(
     body = response.json()
     assert set(body) == PUBLIC_KEYS
     assert set(body["video"]) == PUBLIC_VIDEO_KEYS
-    assert set(body["preview"]) == {"title", "description", "image_url"}
+    assert set(body["preview"]) == {
+        "title",
+        "description",
+        "image_url",
+        "image_width",
+        "image_height",
+    }
     assert [set(item) for item in body["moments"]] == [PUBLIC_MOMENT_KEYS]
     assert body["kind"] == "moment"
     assert body["sharer_name"] == "Riya"
@@ -397,9 +408,11 @@ async def test_public_moment_share_exposes_only_public_fields(
         }
     ]
     assert body["preview"] == {
-        "title": "Indexes at 1:40",
+        "title": "1:40 · Indexes",
         "description": "Riya: Worth hearing",
-        "image_url": f"https://i.ytimg.com/vi/{VIDEO_ID}/hqdefault.jpg",
+        "image_url": f"https://i.ytimg.com/vi/{VIDEO_ID}/hq720.jpg",
+        "image_width": 1280,
+        "image_height": 720,
     }
     assert user.email not in response.text
     assert "Sharma" not in response.text
@@ -994,3 +1007,62 @@ def test_save_from_share_is_not_found_once_its_moment_is_gone(db_session, user, 
     with pytest.raises(NotFoundError):
         moments_service.save_from_share(db_session, other.id, share)
     assert db_session.get(LibraryItem, (other.id, VIDEO_ID)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["moment", "video"])
+@pytest.mark.parametrize("outcome", [200, 404, 503, "timeout", "network"])
+async def test_preview_image_is_selected_once_and_persisted(
+    client, db_session, user, thumbnail_head, kind, outcome
+):
+    import requests
+
+    moment, _ = capture(db_session, user)
+    moment.quote = ">> [Dr. Pavlo] b\u200bank [music]"
+    db_session.commit()
+    if outcome == "timeout":
+        thumbnail_head.side_effect = requests.Timeout()
+    elif outcome == "network":
+        thumbnail_head.side_effect = requests.ConnectionError()
+    else:
+        thumbnail_head.return_value.status_code = outcome
+    target = {"moment_id": moment.id} if kind == "moment" else {"video_id": VIDEO_ID}
+    headers = auth_headers(user)
+    created = await client.post("/v2/shares", headers=headers, json=target)
+    assert created.status_code == 201
+    token = created.json()["token"]
+    image = "hq720" if outcome == 200 else "mqdefault"
+    assert share_row(db_session, created.json()).preview_image == image
+    again = await client.post("/v2/shares", headers=headers, json=target)
+    assert again.status_code == 200
+    assert again.json() == created.json()
+    for _ in range(2):
+        read = await client.get(f"/v2/public/shares/{token}")
+        assert read.status_code == 200
+        body = read.json()
+        assert (
+            body["preview"]["image_url"]
+            == f"https://i.ytimg.com/vi/{VIDEO_ID}/{image}.jpg"
+        )
+        assert (body["preview"]["image_width"], body["preview"]["image_height"]) == (
+            (1280, 720) if outcome == 200 else (320, 180)
+        )
+        assert body["moments"][0]["quote"] == moment.quote
+        if kind == "moment":
+            assert body["preview"]["description"] == "bank"
+    thumbnail_head.assert_called_once_with(
+        f"https://i.ytimg.com/vi/{VIDEO_ID}/hq720.jpg", timeout=1.5
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("image", [None, "hqdefault"])
+async def test_preview_image_constraint(client, db_session, user, image):
+    captured, _ = capture(db_session, user)
+    share = await share_moment(client, user, captured)
+    with pytest.raises(IntegrityError):
+        with db_session.begin_nested():
+            db_session.execute(
+                text("UPDATE shares SET preview_image = :image WHERE token = :token"),
+                {"image": image, "token": share["token"]},
+            )

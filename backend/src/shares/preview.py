@@ -6,6 +6,8 @@ web app's edge worker only writes it into the page's meta tags.
 
 import re
 
+import requests
+
 from src.shares.models import ShareKind
 from src.shares.schemas import PublicMoment, SharePreview
 
@@ -46,9 +48,20 @@ def clip(text: str, limit: int = DESCRIPTION_LIMIT) -> str:
     return cut.rstrip(" ,;:.-") + "…"
 
 
-def thumbnail_url(video_id: str) -> str:
-    # 480x360; YouTube has this size for every video.
-    return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+def thumbnail_url(video_id: str, image: str) -> str:
+    return f"https://i.ytimg.com/vi/{video_id}/{image}.jpg"
+
+
+def select_image(video_id: str) -> str:
+    """Probe once at creation; failures use the universally available size."""
+    try:
+        response = requests.head(thumbnail_url(video_id, "hq720"), timeout=1.5)
+        try:
+            return "hq720" if response.status_code == 200 else "mqdefault"
+        finally:
+            response.close()
+    except requests.RequestException:
+        return "mqdefault"
 
 
 def compose(
@@ -57,6 +70,7 @@ def compose(
     video_title: str | None,
     name: str,
     moments: list[PublicMoment],
+    image: str,
 ) -> SharePreview:
     """Moments arrive with the public rules applied: no note unless included."""
     video_title = _text(video_title)
@@ -80,8 +94,13 @@ def compose(
         else:
             noun = "moment" if count == 1 else "moments"
             description = f"{name} shared {count} {noun} from this video."
+    width, height = (1280, 720) if image == "hq720" else (320, 180)
     return SharePreview(
-        title=title, description=clip(description), image_url=thumbnail_url(video_id)
+        title=title,
+        description=clip(description),
+        image_url=thumbnail_url(video_id, image),
+        image_width=width,
+        image_height=height,
     )
 
 

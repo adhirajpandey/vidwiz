@@ -109,6 +109,8 @@ class SharePreview(ApiModel):
     title: str
     description: str
     image_url: str
+    image_width: int
+    image_height: int
 
 
 class PublicShareRead(ApiModel):

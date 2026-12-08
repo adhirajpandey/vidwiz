@@ -84,18 +84,26 @@ def test_moment_preview_title_and_description_order():
         "How UPI settles",
         "Riya",
         [moment(note="Listen  to\nthis", ai_text="AI line", quote="Said")],
+        image="hq720",
     )
     ai = preview.compose(
-        ShareKind.MOMENT, VIDEO_ID, None, "Riya", [moment(ai_text="AI", quote="Said")]
+        ShareKind.MOMENT,
+        VIDEO_ID,
+        None,
+        "Riya",
+        [moment(ai_text="AI", quote="Said")],
+        image="hq720",
     )
     quote = preview.compose(
-        ShareKind.MOMENT, VIDEO_ID, None, "Riya", [moment(quote="Said")]
+        ShareKind.MOMENT, VIDEO_ID, None, "Riya", [moment(quote="Said")], image="hq720"
     )
-    bare = preview.compose(ShareKind.MOMENT, VIDEO_ID, "  ", "Riya", [moment()])
+    bare = preview.compose(
+        ShareKind.MOMENT, VIDEO_ID, "  ", "Riya", [moment()], image="hq720"
+    )
 
     assert note.title == "12:34 · How UPI settles"
     assert note.description == "Riya: Listen to this"
-    assert note.image_url == f"https://i.ytimg.com/vi/{VIDEO_ID}/hqdefault.jpg"
+    assert note.image_url == f"https://i.ytimg.com/vi/{VIDEO_ID}/hq720.jpg"
     assert ai.title == "12:34 · A moment on YouTube"
     assert ai.description == "AI"
     assert quote.description == "Said"
@@ -106,7 +114,7 @@ def test_moment_preview_title_and_description_order():
 def test_moment_preview_truncates_a_long_note():
     long_note = "word " * 100
     result = preview.compose(
-        ShareKind.MOMENT, VIDEO_ID, "T", "Riya", [moment(note=long_note)]
+        ShareKind.MOMENT, VIDEO_ID, "T", "Riya", [moment(note=long_note)], image="hq720"
     )
     assert len(result.description) <= 200
     assert result.description.startswith("Riya: word word")
@@ -116,7 +124,12 @@ def test_moment_preview_truncates_a_long_note():
 def test_moment_preview_without_an_included_note_never_shows_it():
     # The service passes note=None when notes are not included.
     result = preview.compose(
-        ShareKind.MOMENT, VIDEO_ID, "T", "Riya", [moment(note=None, quote="Said")]
+        ShareKind.MOMENT,
+        VIDEO_ID,
+        "T",
+        "Riya",
+        [moment(note=None, quote="Said")],
+        image="hq720",
     )
     assert result.description == "Said"
 
@@ -131,14 +144,14 @@ def test_moment_preview_without_an_included_note_never_shows_it():
 )
 def test_video_preview(count, description):
     result = preview.compose(
-        ShareKind.VIDEO, VIDEO_ID, "Talk", "Riya", [moment()] * count
+        ShareKind.VIDEO, VIDEO_ID, "Talk", "Riya", [moment()] * count, image="hq720"
     )
     assert result.title == "Talk"
     assert result.description == description
 
 
 def test_video_preview_without_a_title():
-    result = preview.compose(ShareKind.VIDEO, VIDEO_ID, None, "Riya", [])
+    result = preview.compose(ShareKind.VIDEO, VIDEO_ID, None, "Riya", [], image="hq720")
     assert result.title == "A video on YouTube"
 
 
@@ -156,6 +169,8 @@ def test_video_preview_without_a_title():
 )
 def test_preview_cleans_caption_artifacts_without_changing_quote(quote, description):
     captured = moment(quote=quote)
-    result = preview.compose(ShareKind.MOMENT, VIDEO_ID, None, "Riya", [captured])
+    result = preview.compose(
+        ShareKind.MOMENT, VIDEO_ID, None, "Riya", [captured], image="hq720"
+    )
     assert result.description == description
     assert captured.quote == quote
