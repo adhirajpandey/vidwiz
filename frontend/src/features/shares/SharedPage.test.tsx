@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import type { NavigateFunction } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, sharesApi } from '../../api';
 import type { PublicShare, ShareSaveResult } from '../../api';
@@ -60,13 +61,16 @@ const videoShare = (overrides: Partial<PublicShare> = {}): PublicShare => moment
   ...overrides,
 });
 
+let navigate: NavigateFunction;
 function Location() {
   const location = useLocation();
+  navigate = useNavigate();
   return <output data-testid="location">{location.pathname + location.search}</output>;
 }
 
-function setup(share: PublicShare | Error, path = `/s/${TOKEN}`, { strict = false } = {}) {
+function setup(share: PublicShare | Error | ((token: string) => PublicShare), path = `/s/${TOKEN}`, { strict = false } = {}) {
   if (share instanceof Error) vi.spyOn(sharesApi, 'getPublic').mockRejectedValue(share);
+  else if (typeof share === 'function') vi.spyOn(sharesApi, 'getPublic').mockImplementation(async token => share(token));
   else vi.spyOn(sharesApi, 'getPublic').mockResolvedValue(share);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = (
@@ -388,5 +392,53 @@ describe('saving', () => {
     await vi.waitFor(() => expect(state.error).toHaveBeenCalledWith(failure, 'Not saved', 'The moment could not be saved.'));
     expect(screen.getByRole('button', { name: 'Save to VidWiz' })).toBeTruthy();
     expect(location()).toBe(`/s/${TOKEN}`);
+  });
+});
+
+describe('moving between shares', () => {
+  const OTHER = 'Zz9_xY-87Wv';
+  const other = momentShare({
+    sharer_name: 'Arjun',
+    video: { video_id: 'oHg5SJYRHA0', title: 'Another video', channel: null, duration_seconds: 600.0, overview: null },
+    moments: [{ at_seconds: 60, quote: null, quote_start_seconds: null, ai_text: 'Another line', note: null }],
+  });
+  const byToken = (token: string) => token === OTHER ? other : momentShare();
+
+  it('starts each share fresh, including one loaded from the cache', async () => {
+    state.signedIn = true;
+    setup(byToken);
+    await screen.findByRole('heading', { name: 'Riya shared a moment' });
+    act(() => { void navigate(`/s/${OTHER}`); });
+    await screen.findByRole('heading', { name: 'Arjun shared a moment' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save to VidWiz' }));
+    await screen.findByRole('link', { name: 'Saved · Open' });
+    fireEvent.click(screen.getByRole('button', { name: 'Play the moment' }));
+    act(() => state.player!.onUnavailable!(150));
+    expect(screen.getByText('This video doesn’t play here. Watch it on YouTube.')).toBeTruthy();
+
+    // Both shares are cached now, so Back shows the first one straight away.
+    act(() => { void navigate(-1); });
+    expect(screen.getByRole('heading', { name: 'Riya shared a moment' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save to VidWiz' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Saved · Open' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Play the moment' })).toBeTruthy();
+    expect(screen.queryByText('This video doesn’t play here. Watch it on YouTube.')).toBeNull();
+    expect(state.player?.videoId).toBe('dQw4w9WgXcQ');
+  });
+
+  it('saves each share returned to with save=1', async () => {
+    state.signedIn = true;
+    vi.mocked(sharesApi.save).mockImplementation(async token => ({ kind: 'moment', moment: { id: token === OTHER ? 9 : 5 }, merged: false }) as ShareSaveResult);
+    setup(byToken);
+    await screen.findByRole('heading', { name: 'Riya shared a moment' });
+    act(() => { void navigate(`/s/${OTHER}?save=1`); });
+    await screen.findByRole('link', { name: 'Saved · Open' });
+    expect(location()).toBe(`/s/${OTHER}`);
+    // The first share is cached, so this reuses the page without a loading state.
+    act(() => { void navigate(`/s/${TOKEN}?save=1`); });
+    await vi.waitFor(() => expect(sharesApi.save).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(sharesApi.save).mock.calls.map(([token]) => token)).toEqual([OTHER, TOKEN]);
+    expect(location()).toBe(`/s/${TOKEN}`);
+    expect((await screen.findByRole('link', { name: 'Saved · Open' })).getAttribute('href')).toBe('/v/dQw4w9WgXcQ?m=5');
   });
 });

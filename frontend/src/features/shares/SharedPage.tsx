@@ -41,7 +41,8 @@ export default function SharedPage() {
   if (gone) return <Ended />;
   if (share.isPending) return <><PageTitle title="Shared moment" /><div className="flex justify-center py-16"><Spinner /></div></>;
   if (share.isError) return <><PageTitle title="Shared moment" /><ErrorState title="The shared moment did not load" message="Check your connection and try again." onRetry={() => void share.refetch()} /></>;
-  return <SharedView data={share.data} token={token} />;
+  // A new share starts fresh: nothing saved, played, or unavailable yet.
+  return <SharedView key={token} data={share.data} token={token} />;
 }
 
 function Ended() {
