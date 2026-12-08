@@ -41,6 +41,7 @@ os.environ.setdefault("DODO_PAYMENTS_WEBHOOK_KEY", "test-dodo-webhook")
 os.environ.setdefault("DODO_PAYMENTS_ENVIRONMENT", "test_mode")
 os.environ.setdefault("DODO_PAYMENTS_RETURN_URL", "https://example.com/return")
 os.environ.setdefault("DODO_CREDIT_PRODUCTS", TEST_CREDIT_PRODUCTS)
+os.environ.setdefault("SHARE_PREVIEW_KEY", "test-share-preview-key")
 
 from src.auth import models as auth_models  # noqa: E402,F401
 from src.auth import service as auth_service  # noqa: E402
@@ -89,6 +90,7 @@ def setup_settings() -> None:
         )
     ]
     settings.openrouter_api_key = "test-openrouter-key"
+    settings.share_preview_key = "test-share-preview-key"
 
 
 @pytest.fixture(autouse=True)

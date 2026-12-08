@@ -1,14 +1,17 @@
+import hmac
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import AfterValidator
 from sqlalchemy.orm import Session
 
 from src.auth.dependencies import get_current_user_id, get_optional_user_id
+from src.config import settings
 from src.database import get_db
 from src.exceptions import BadRequestError
 from src.moments import service as moments_service
 from src.moments.schemas import MomentRead
+from src.shared.ratelimit import limiter
 from src.shares import service as shares_service
 from src.shares.schemas import (
     MomentShareSaved,
@@ -24,6 +27,20 @@ from src.videos.utils import normalize_youtube_video_id
 
 router = APIRouter(prefix="/v2", tags=["Shares"])
 
+PREVIEW_KEY_HEADER = "X-Share-Preview-Key"
+
+
+def has_preview_key(request: Request) -> bool:
+    """The edge worker's requests skip the public limit.
+
+    They reach the API from the edge network's own addresses, so without the key
+    every share preview would count against one shared limit.
+    """
+    supplied = request.headers.get(PREVIEW_KEY_HEADER)
+    if not supplied:
+        return False
+    return hmac.compare_digest(supplied.encode(), settings.share_preview_key.encode())
+
 
 @router.post(
     "/shares",
@@ -35,7 +52,9 @@ router = APIRouter(prefix="/v2", tags=["Shares"])
         "unchanged. Sharing is free."
     ),
 )
+@limiter.limit(settings.rate_limit_shares)
 def create_share(
+    request: Request,
     payload: ShareCreate,
     response: Response,
     db: Session = Depends(get_db),
@@ -52,7 +71,10 @@ def create_share(
     response_model=ShareList,
     description="Your live links that were copied or sent, newest first.",
 )
+@limiter.limit(settings.rate_limit_shares)
 def list_shares(
+    request: Request,
+    response: Response,
     video_id: Annotated[
         str | None,
         AfterValidator(normalize_youtube_video_id),
@@ -73,7 +95,10 @@ def list_shares(
         "(`shared: true`, which only the first time records)."
     ),
 )
+@limiter.limit(settings.rate_limit_shares)
 def update_share(
+    request: Request,
+    response: Response,
     token: str,
     payload: ShareUpdate,
     db: Session = Depends(get_db),
@@ -90,7 +115,9 @@ def update_share(
     status_code=status.HTTP_204_NO_CONTENT,
     description="Stop sharing. The link ends for good.",
 )
+@limiter.limit(settings.rate_limit_shares)
 def stop_share(
+    request: Request,
     token: str,
     db: Session = Depends(get_db),
     user_id: int = Depends(get_current_user_id),
@@ -109,7 +136,9 @@ def stop_share(
         "within 10 seconds. A video returns 200."
     ),
 )
+@limiter.limit(settings.rate_limit_shares)
 def save_share(
+    request: Request,
     token: str,
     response: Response,
     db: Session = Depends(get_db),
@@ -130,10 +159,14 @@ def save_share(
     response_model=PublicShareRead,
     description=(
         "What anyone with the link sees, read live. Signed in or not; an invalid "
-        "session counts as signed out, never 401. Never counts a view."
+        "session counts as signed out, never 401. Never counts a view. The edge "
+        f"worker's `{PREVIEW_KEY_HEADER}` header skips the rate limit."
     ),
 )
+@limiter.limit(settings.rate_limit_shares_public, exempt_when=has_preview_key)
 def read_public_share(
+    request: Request,
+    response: Response,
     token: str,
     db: Session = Depends(get_db),
     viewer_id: int | None = Depends(get_optional_user_id),
@@ -146,7 +179,9 @@ def read_public_share(
     status_code=status.HTTP_204_NO_CONTENT,
     description="Count one open of the link. The owner's own visits are not counted.",
 )
+@limiter.limit(settings.rate_limit_shares_public)
 def count_share_view(
+    request: Request,
     token: str,
     db: Session = Depends(get_db),
     viewer_id: int | None = Depends(get_optional_user_id),
