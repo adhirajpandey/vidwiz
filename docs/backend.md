@@ -122,9 +122,9 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
 - **One live link per target.** Partial unique indexes allow one live share per
   moment and one per user and video. `POST /v2/shares` is get-or-create: it
   returns `201` with a new share, or `200` with the live one, unchanged.
-  Concurrent creates resolve to one row through the indexes
-  (`INSERT ... ON CONFLICT DO NOTHING`, then read the winner); a token collision
-  gets one retry.
+  Concurrent creates wait on the same row locks (below) and resolve to one row;
+  the indexes back that up (`INSERT ... ON CONFLICT DO NOTHING`, then read the
+  winner). A token collision gets one retry.
 - **Creating.** A moment must be the caller's (`404`) and resolved
   (`409 MOMENT_UNRESOLVED`); `include_notes` starts true only when it already
   has a note. A video must be in the caller's library (`404`); `include_notes`
@@ -143,7 +143,12 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
   (admin takedown), moment delete (ends the moment's share), and library
   removal (ends the user's shares of both kinds on the video). A deleted moment
   sets the share's `moment_id` to null, and a check constraint requires such a
-  share to be ended, so a delete path that forgets to end it fails.
+  share to be ended, so a delete path that forgets to end it fails. Share
+  creation, moment delete and library removal lock the library row and then the
+  moment, in that order, so a share made during a delete is either ended by it
+  or refused with `404`, and a removed video's old link stays ended when the
+  video is saved again. A public read that finds a moment share's moment gone
+  is `404`.
 - **Owner endpoints** return `404` for any token that is not the caller's live
   share, which also hides whether it exists.
 - **Public read.** `GET /v2/public/shares/{token}` returns `kind`,
