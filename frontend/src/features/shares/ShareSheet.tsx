@@ -217,7 +217,7 @@ function SheetBody({ subject, confirming, setConfirming, close }: {
     return <ErrorState compact headingLevel={3} title="The link was not created" message="Check your connection and try again." onRetry={start} />;
   }
   if (preview.isError) {
-    return <ErrorState compact headingLevel={3} title="The link was not created" message="Check your connection and try again." onRetry={() => void preview.refetch()} />;
+    return <ErrorState compact headingLevel={3} title="The preview did not load" message="Check your connection and try again." onRetry={() => void preview.refetch()} />;
   }
 
   const ready = Boolean(share && preview.data);

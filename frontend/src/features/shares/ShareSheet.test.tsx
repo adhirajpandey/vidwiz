@@ -133,6 +133,17 @@ describe('opening', () => {
     expect(sharesApi.create).toHaveBeenCalledTimes(2);
   });
 
+  it('says when the preview did not load, and reads it again', async () => {
+    vi.mocked(sharesApi.getPublic).mockRejectedValueOnce(apiError(500));
+    const { user } = setup();
+    expect(await screen.findByText('The preview did not load')).toBeTruthy();
+    expect(screen.getByText('Check your connection and try again.')).toBeTruthy();
+    expect(screen.queryByText('The link was not created')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await ready();
+    expect(sharesApi.create).toHaveBeenCalledTimes(1);
+  });
+
   it('says why a moment past the end of the video cannot be shared', async () => {
     vi.mocked(sharesApi.create).mockRejectedValue(apiError(409, 'MOMENT_UNRESOLVED'));
     setup();
