@@ -268,8 +268,9 @@ Workers.
   - Save to VidWiz saves at once when signed in and becomes a Saved · Open
     link. Signed out it goes to `/signup?next=` with `/s/:token?save=1`; back
     on the page the save runs once and `save` is removed with a replace. A
-    `401` on the save clears the session and goes to `/login` with the same
-    `next`.
+    session that ran out while the page was open goes to `/login` with the
+    same `next` before the save is sent, and a `401` on the save clears the
+    session and does the same.
   - Ask about this video opens the video page on its Ask tab. For signed-out
     visitors it first sets a guest session ID, which the video page needs.
   - One open is counted per tab (`share-viewed:<token>` in session storage)

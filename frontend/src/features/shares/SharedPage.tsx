@@ -14,7 +14,7 @@ import Spinner from '../../components/ui/Spinner';
 import TimeChip from '../../components/ui/TimeChip';
 import { useNotify } from '../../hooks/useNotify';
 import { useSignedIn } from '../../hooks/useSignedIn';
-import { removeToken } from '../../lib/authUtils';
+import { isAuthenticated, removeToken } from '../../lib/authUtils';
 import { plural, videoTitle } from '../../lib/format';
 import { cn } from '../../lib/utils';
 import { playFrom } from '../moments/queries';
@@ -131,6 +131,13 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   const doSave = useCallback(() => {
     if (!signedIn) {
       navigate(`/signup?next=${encodeURIComponent(saveNext)}`);
+      return;
+    }
+    // The session can run out while the page sits open without re-rendering.
+    // Sending the save would drop the token, which swaps the shell and unmounts
+    // this page before the 401 arrives, so log in again first.
+    if (!isAuthenticated()) {
+      navigate(`/login?next=${encodeURIComponent(saveNext)}`);
       return;
     }
     mutate(token, {

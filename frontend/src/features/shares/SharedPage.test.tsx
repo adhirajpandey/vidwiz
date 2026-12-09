@@ -21,7 +21,11 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../../hooks/useSignedIn', () => ({ useSignedIn: () => state.signedIn }));
 vi.mock('../../hooks/useNotify', () => ({ useNotify: () => ({ success: state.success, error: state.error }) }));
-vi.mock('../../lib/authUtils', async original => ({ ...await original<typeof import('../../lib/authUtils')>(), removeToken: vi.fn() }));
+vi.mock('../../lib/authUtils', async original => ({
+  ...await original<typeof import('../../lib/authUtils')>(),
+  removeToken: vi.fn(),
+  isAuthenticated: () => state.signedIn,
+}));
 vi.mock('../../components/PageTitle', () => ({
   default: ({ title }: { title: string | string[] }) => <output data-testid="title">{[title].flat().join(' · ')}</output>,
 }));
