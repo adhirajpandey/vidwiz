@@ -250,7 +250,8 @@ describe('share links', () => {
     expect(headers.has('Authorization')).toBe(false);
     expect(headers.has('Cookie')).toBe(false);
     expect(init.signal).toBeInstanceOf(AbortSignal);
-    expect(init.cf).toEqual({ cacheTtlByStatus: { '200-299': 60, '404': 30, '429': 0, '500-599': 0 } });
+    // Cloudflare caches JSON only with cacheEverything; the TTLs then decide how long.
+    expect(init.cf).toEqual({ cacheEverything: true, cacheTtlByStatus: { '200-299': 60, '404': 30, '429': 0, '500-599': 0 } });
   });
 
   it('keeps the token exactly as written', async () => {

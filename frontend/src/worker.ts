@@ -36,6 +36,7 @@ const LEGACY_ROUTES: Record<string, string> = {
 const SHARE_ROUTE = /^\/s\/([A-Za-z0-9_-]{11})$/;
 const SHARE_PREVIEW_TIMEOUT_MS = 1500;
 // Short edge caching keeps chat app bursts off the API; failures are never cached.
+// Cloudflare doesn't cache JSON by default, so the fetch also sets cacheEverything.
 const SHARE_PREVIEW_CACHE = { '200-299': 60, '404': 30, '429': 0, '500-599': 0 };
 const SHARE_HEADERS = { 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex, nofollow' };
 
@@ -121,7 +122,7 @@ async function loadPreview(env: Env, token: string, pageUrl: string): Promise<Pr
     response = await fetch(`${env.API_ORIGIN.replace(/\/+$/, '')}/v2/public/shares/${token}`, {
       headers: { Accept: 'application/json', 'X-Share-Preview-Key': env.SHARE_PREVIEW_KEY },
       signal: AbortSignal.timeout(SHARE_PREVIEW_TIMEOUT_MS),
-      cf: { cacheTtlByStatus: SHARE_PREVIEW_CACHE },
+      cf: { cacheEverything: true, cacheTtlByStatus: SHARE_PREVIEW_CACHE },
     } as RequestInit);
   } catch (error) {
     return { kind: 'fallback', reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network' };
