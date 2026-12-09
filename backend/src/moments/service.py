@@ -13,7 +13,13 @@ from src.auth import service as auth_service
 from src.auth.models import User
 from src.config import settings
 from src.credits import service as credits_service
-from src.exceptions import BadRequestError, ConflictError, ForbiddenError, NotFoundError
+from src.exceptions import (
+    BadRequestError,
+    ConflictError,
+    ErrorCode,
+    ForbiddenError,
+    NotFoundError,
+)
 from src.internal import constants as internal_constants
 from src.internal.models import Task, TaskStatus
 from src.internal.scheduling import prepare_video
@@ -22,6 +28,8 @@ from src.library.models import LibraryItem
 from src.logging import current_correlation_id, log_event
 from src.metrics import record_workflow_event
 from src.shared.queues import send_job
+from src.shares import service as shares_service
+from src.shares.models import Share, ShareKind
 from src.moments.models import AiStatus, CaptureSource, Moment, ResolveStatus
 from src.moments.schemas import (
     CaptureCreate,
@@ -346,6 +354,65 @@ def save_passage(
     db.refresh(moment)
     logger.debug("Saved passage as moment", extra={"moment_id": moment.id})
     return moment, False
+
+
+def save_from_share(
+    db: Session, user_id: int, share: Share
+) -> tuple[MomentRead | None, bool]:
+    """Save a shared moment or video for its recipient. No AI line, no credits.
+
+    The time comes from the share, never the client. A moment within 10 seconds
+    of it is returned as merged, with nothing appended. A video share saves only
+    the video and returns no moment.
+    """
+    share_id, video_id = share.id, share.video_id
+    at_seconds = None
+    # Read before anything commits: the owner may delete the moment meanwhile.
+    if share.kind == ShareKind.MOMENT:
+        shared = db.execute(
+            select(Moment.at_seconds, Moment.ai_status).where(
+                Moment.id == share.moment_id
+            )
+        ).first()
+        if shared is None:
+            raise NotFoundError("Share not found")
+        at_seconds, ai_status = shared
+        # The video's length can arrive after the moment was shared.
+        if shares_service.moment_past_end(db, ai_status, at_seconds, video_id):
+            raise ConflictError(
+                "This moment is past the video's end",
+                code=ErrorCode.MOMENT_UNRESOLVED,
+            )
+
+    prepare_video(db, video_id)
+    # Scheduling can commit. Take the recipient's library lock afterwards,
+    # before reading or writing moments and before updating the source share.
+    library_service.save_video(db, user_id, video_id, lock=True)
+    snapshot = None
+    merged = False
+    if at_seconds is not None:
+        moment = _find_nearby(db, user_id, video_id, at_seconds)
+        merged = moment is not None
+        if moment is None:
+            moment = Moment(
+                user_id=user_id,
+                video_id=video_id,
+                at_seconds=at_seconds,
+                source=CaptureSource.WEB,
+                resolve_status=ResolveStatus.RESOLVED,
+                ai_status=AiStatus.NOT_REQUESTED,
+            )
+            _attach_transcript_work(db, moment, wants_ai=False)
+            db.add(moment)
+            db.flush()
+        # The recipient can delete the moment as soon as commit releases the lock.
+        snapshot = MomentRead.model_validate(moment)
+
+    shares_service.count_save(db, share_id)
+    db.commit()
+    if snapshot is not None and not merged:
+        logger.debug("Saved shared moment", extra={"moment_id": snapshot.id})
+    return snapshot, merged
 
 
 def apply_quote(moment: Moment, transcript: list) -> None:
@@ -854,5 +921,12 @@ def update(db: Session, moment: Moment, fields: dict) -> Moment:
 
 def delete(db: Session, moment: Moment) -> None:
     logger.debug("Deleting moment", extra={"moment_id": moment.id})
+    # Share creation takes the same locks, so a share made during the delete is
+    # either ended below or refused once the moment is gone.
+    locked = shares_service.lock_moment(db, moment.user_id, moment.id, moment.video_id)
+    if locked is None:
+        raise NotFoundError("Moment not found")
+    ended = shares_service.end_moment_share(db, moment.id)
     db.delete(moment)
     db.commit()
+    shares_service.record_ended(ended, "moment_deleted")

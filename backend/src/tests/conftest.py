@@ -1,5 +1,6 @@
 from collections.abc import Generator
 import os
+from unittest.mock import Mock
 from pathlib import Path
 
 import boto3
@@ -41,6 +42,7 @@ os.environ.setdefault("DODO_PAYMENTS_WEBHOOK_KEY", "test-dodo-webhook")
 os.environ.setdefault("DODO_PAYMENTS_ENVIRONMENT", "test_mode")
 os.environ.setdefault("DODO_PAYMENTS_RETURN_URL", "https://example.com/return")
 os.environ.setdefault("DODO_CREDIT_PRODUCTS", TEST_CREDIT_PRODUCTS)
+os.environ.setdefault("SHARE_PREVIEW_KEY", "test-share-preview-key")
 
 from src.auth import models as auth_models  # noqa: E402,F401
 from src.auth import service as auth_service  # noqa: E402
@@ -51,6 +53,7 @@ from src.internal import models as internal_models  # noqa: E402,F401
 from src.moments import models as moments_models  # noqa: E402,F401
 from src.library import models as library_models  # noqa: E402,F401
 from src.payments import models as payments_models  # noqa: E402,F401
+from src.shares import models as shares_models  # noqa: E402,F401
 from src.videos import models as video_models  # noqa: E402,F401
 from src import database  # noqa: E402
 from src.database import get_db  # noqa: E402
@@ -88,6 +91,16 @@ def setup_settings() -> None:
         )
     ]
     settings.openrouter_api_key = "test-openrouter-key"
+    settings.share_preview_key = "test-share-preview-key"
+
+
+@pytest.fixture(autouse=True)
+def thumbnail_head(monkeypatch):
+    from src.shares import preview
+
+    head = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr(preview.requests, "head", head)
+    return head
 
 
 @pytest.fixture(autouse=True)

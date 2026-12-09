@@ -6,7 +6,7 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
 ## Structure
 - **App factory**: `backend/src/main.py` configures the FastAPI app and routers.
 - **Settings**: `backend/src/config.py` (DB, JWT, OAuth, AWS, queues, S3, OpenRouter, Wiz quotas).
-- **Domains**: `auth`, `videos`, `moments`, `library`, `conversations`, `internal` follow `models/schemas/service/router/dependencies`.
+- **Domains**: `auth`, `videos`, `moments`, `library`, `conversations`, `shares`, `internal` follow `models/schemas/service/router/dependencies`. `shares/preview.py` composes link preview text.
 - **Transcripts**: `backend/src/transcripts.py` stores and loads transcript JSON in S3 and extracts moment quotes.
 - **Migrations**: Alembic in `backend/migrations`. Revision `0001` reproduces the
   pre-v3 production schema; existing databases are stamped at `0001` once, then
@@ -17,6 +17,10 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
 - **Personal API tokens**: Accepted only by capture endpoints (`POST /v2/captures` and the legacy extension route). Tokens are opaque `vw_…` strings stored as SHA-256 hashes in `api_tokens`, with a name, hint, last-used time, and revocation. Long-term JWTs from before v3 were hashed into the same table and keep working.
 - **Guest sessions**: `X-Guest-Session-ID` enables Wiz chat without a JWT.
 - **Admin token**: Required for `/v2/internal/*` endpoints.
+- **Public share reads**: `/v2/public/shares/*` take an optional JWT through
+  `get_optional_user_id`, which returns the user's ID or `None` and never
+  raises. An invalid or expired JWT, an API token, or a guest header counts as
+  signed out, so these endpoints never return `401`.
 - **Signup defaults**: New users created via `POST /v2/auth/register` start with `profile_data.ai_moments_default = true`. Captures without an explicit `ai` flag use this setting.
 - **Secrets**: `SECRET_KEY` is required for JWT issuance and verification; the server does not start when it is missing or empty.
 - **JWT expiry**: `JWT_EXPIRY_HOURS` controls JWT lifetime (default 168 hours, or 7 days).
@@ -105,6 +109,113 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
 - Ordering by the hash of moment ID and database date keeps the pick stable
   for that day. Incrementing `skip` walks the order; past its end returns
   `none`. No model call, credit charge, or data write is involved.
+
+### Sharing
+- A share is a `shares` row that points at one moment, or at the owner's
+  moments on one video, under an 11-character random token
+  (`secrets.token_urlsafe(8)`, 64 bits). The web app's page for it is
+  `/s/<token>`; clients build that URL from their own origin.
+- **Live links.** The public read loads the moment and video at request time,
+  so edits and new AI lines show up, and a video share lists moments added
+  later. A share is live while `ended_at` is null and, for a video share, while
+  the video is in the owner's library.
+- **One live link per target.** Partial unique indexes allow one live share per
+  moment and one per user and video. `POST /v2/shares` is get-or-create: it
+  returns `201` with a new share, or `200` with the live one, unchanged.
+  Concurrent creates wait on the same row locks (below) and resolve to one row;
+  the indexes back that up (`INSERT ... ON CONFLICT DO NOTHING`, then read the
+  winner). A token collision gets one retry.
+- **Creating.** A moment must be the caller's (`404`), resolved, and within
+  its video: a moment flagged `invalid_timestamp`, or past the video's known
+  length, is `409 MOMENT_UNRESOLVED` too. `include_notes` starts true only when
+  it already has a note. A video must be in the caller's library (`404`); `include_notes`
+  starts false, so a later moment's note never goes public by default. Sharing
+  costs no credits.
+- **Shared mark.** The web app creates the share when its share sheet opens.
+  `PATCH /v2/shares/{token}` with `shared: true` sets `shared_at` on the first
+  copy or send and does nothing after that. `GET /v2/shares` lists only live
+  shares with `shared_at` set, newest first, at most 1,000, optionally for one
+  `video_id`. `include_notes` can be changed with the same `PATCH`; a `PATCH`
+  with neither field is `400`.
+- **Ending.** Ending sets `ended_at`; rows are never deleted, so `view_count`
+  and `save_count` survive, and the next share of the same target gets a new
+  token. Every path ends shares in the same transaction as its cause:
+  `DELETE /v2/shares/{token}` (owner), `DELETE /v2/internal/shares/{token}`
+  (admin takedown), moment delete (ends the moment's share), and library
+  removal (ends the user's shares of both kinds on the video). A deleted moment
+  sets the share's `moment_id` to null, and a check constraint requires such a
+  share to be ended. Database triggers back this up: deleting a `moments` row
+  ends its share, and deleting a `library_items` row ends the user's shares on
+  that video. So a delete that does not end shares itself (an earlier app
+  version during a rollback, or a manual delete) still succeeds, and the link
+  stays ended if the video is saved again. Shares ended only by a trigger are
+  not logged or counted. Share
+  creation, moment delete and library removal lock the library row and then the
+  moment, in that order, so a share made during a delete is either ended by it
+  or refused with `404`, and a removed video's old link stays ended when the
+  video is saved again. A public read that finds a moment share's moment gone
+  is `404`.
+- **Owner endpoints** return `404` for any token that is not the caller's live
+  share, which also hides whether it exists.
+- **Public read.** `GET /v2/public/shares/{token}` returns `kind`,
+  `sharer_name` (first word of the owner's name, at most 40 characters,
+  `Someone` if empty or an email address), `viewer_is_owner`, `created_at`,
+  `video` (`video_id`, `title`, `channel`, `duration_seconds`, and `overview`
+  with `summary` and `key_points` for a video share once the overview is
+  ready), `moments`, and `preview`. A moment share has one moment; a video share lists up to 200 of
+  the owner's moments by `at_seconds`. Each moment has `at_seconds`, `quote`,
+  `quote_start_seconds`, `ai_text` (only when ready) and `note` (only when
+  notes are included). The response has its own models, never `MomentRead` or
+  `VideoRead`, and carries no internal IDs; a test pins its keys. A token that
+  is not 11 URL-safe characters is `404` without a query. The read never counts
+  a view.
+- **Views.** `POST /v2/public/shares/{token}/views` adds one to `view_count`
+  with a single `UPDATE` when the share is live and the viewer is not the owner,
+  and returns `204`; `404` when the share is not live.
+- **Preview text** (`shares/preview.py`), for the web app's Worker to write
+  into the page's meta tags:
+  - Moment: title `{m:ss or h:mm:ss} · {video title}`, or
+    `{time} · A moment on YouTube` without a title. Description
+    `{name}: {note}` when the note is included, else the ready AI line, else
+    the quote, else `{name} shared a moment.`
+  - Video: title `{video title}` or `A video on YouTube`. Description
+    `{name} shared {N} moments from this video.` (`1 moment`; `a video` when
+    there are none).
+  - Preview quotes strip leading speaker arrows, bracketed caption tags and
+    zero-width characters before whitespace collapse and truncation. A quote
+    emptied by cleaning uses the fallback; the public `quote` stays unchanged.
+  - Descriptions collapse whitespace and are cut at 200 characters on a word
+    boundary, ending in `…`.
+  - Creating a share makes one outbound HEAD request to YouTube's image host,
+    `https://i.ytimg.com/vi/{video_id}/hq720.jpg`, with a 1.5-second timeout and
+    no retries. A 200 selects `hq720` (1280×720); any other status or request
+    failure selects `mqdefault` (320×180). The choice is stored on the share;
+    finding an existing share before creation or reading its preview makes no
+    image request. Concurrent creators can each probe before one inserts; the
+    other returns the winner's stored choice.
+    `preview` includes `image_url`, `image_width` and `image_height`.
+  - The image request holds no database transaction or row locks. Creation
+    rechecks the target and existing share under library-then-moment locks
+    afterwards, so deletion during the request still prevents insertion.
+- **Saving.** `POST /v2/shares/{token}/save` (any signed-in user except the
+  owner, who gets `409 OWN_SHARE`; `404` when not live) saves the video to the
+  recipient's library and schedules missing transcript or metadata tasks, as a
+  capture does. For a moment share, `moments.service.save_from_share()` returns
+  the recipient's moment within 10 seconds of the shared time, merged with
+  nothing appended (`200`), or creates one at that time (`201`) with
+  `source = web`, no AI request, no note and no charge; its quote comes from
+  the transcript with the capture window. A video share saves only the video
+  (`200`, `{"kind": "video", "video_id"}`). Each save adds one to
+  `save_count`. The video's length can arrive after a moment is shared. A
+  shared moment found past the end then still shows on the public read, but a
+  save of it is `409 MOMENT_UNRESOLVED` with nothing written, because its time
+  could not be captured and would not merge with an earlier save.
+  Saves lock the recipient's library entry through commit, so overlapping
+  saves for the same recipient and video check for nearby moments one at a
+  time. A removal that wins the lock first can be followed by a new save. A
+  removal that gets the lock after a save deletes the saved moment too. The
+  save response describes the moment as it was saved, even if it's deleted
+  immediately after commit.
 
 ### Search
 - Stored transcripts are split into ~45-second passages in `transcript_chunks`
@@ -276,7 +387,7 @@ Describe the FastAPI backend: structure, auth rules, and the request/worker life
 - `library_items` records saved videos per user. Capturing a moment or sending
   a chat message saves the video. `PUT /v2/library/{video_id}` saves
   explicitly. `DELETE` removes the item with that user's moments and video
-  chats in one transaction. The shared video, transcript, and overview stay, as
+  chats in one transaction, and ends that user's shares on the video. The shared video, transcript, and overview stay, as
   does the `wiz_chat` ledger entry, so saving the video again costs no credits.
 - `GET /v2/library` returns moment and chat counts, a latest-moment preview
   (note, AI line, or quote), transcript/overview status, `added_at`, and
@@ -399,6 +510,9 @@ a transcript is replaced.
 - **api_tokens**: Hashed personal API tokens.
 - **conversations/messages**: Chat history with a `scope` of `video` (with `video_id`) or `library` (without); supports guest sessions.
 - **tasks**: Internal work queue with `task_details`, `worker_details`, and retry metadata.
+- **shares**: Share links: `token`, owner, `kind` (`moment` or `video`), the
+  moment (null once deleted) and video, `include_notes`, `view_count`,
+  `save_count`, and `created_at`, `shared_at`, `ended_at`.
 
 ## Public API Surface (By Domain)
 ### Auth
@@ -438,6 +552,13 @@ a transcript is replaced.
 ### Search
 - `GET /v2/search`
 
+### Shares
+- `POST /v2/shares`, `GET /v2/shares`
+- `PATCH /v2/shares/{token}`, `DELETE /v2/shares/{token}`
+- `POST /v2/shares/{token}/save`
+- `GET /v2/public/shares/{token}`, `POST /v2/public/shares/{token}/views`
+  (optional JWT)
+
 ### Conversations
 - `GET /v2/conversations`
 - `POST /v2/conversations`
@@ -458,6 +579,7 @@ a transcript is replaced.
 - `POST /v2/internal/videos/{video_id}/summary`
 - `GET /v2/internal/videos/{video_id}`
 - `PUT /v2/internal/moments/{moment_id}/ai`
+- `DELETE /v2/internal/shares/{token}` ends a link reported for abuse.
 
 ### Payments
 - `GET /v2/payments/products`
@@ -476,8 +598,14 @@ a transcript is replaced.
   `X-Correlation-ID`, and `Retry-After` to browser clients; browsers will reject credentialed
   requests with wildcard origins.
 - Rate limiting uses SlowAPI with an in-memory store by default and IP-only keys.
-  - Env vars: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT`, `RATE_LIMIT_AUTH`, `RATE_LIMIT_CONVERSATIONS`, `RATE_LIMIT_VIDEOS`.
+  - Env vars: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT`, `RATE_LIMIT_AUTH`, `RATE_LIMIT_CONVERSATIONS`, `RATE_LIMIT_VIDEOS`, `RATE_LIMIT_SHARES` (default `30/minute`, share owner endpoints and saves), `RATE_LIMIT_SHARES_PUBLIC` (default `120/minute`, the public share read and view count; higher because mobile carriers put many recipients behind one address).
   - `/v2/internal/*` endpoints are exempt.
+  - A public share read whose `X-Share-Preview-Key` header matches
+    `SHARE_PREVIEW_KEY` (compared with `hmac.compare_digest`) skips its limit.
+    The web app's Worker sends it when it builds link previews, because its
+    requests all come from the edge network's addresses. The key only lifts a
+    limit on a public read-only endpoint; rotate it by setting a new value in
+    the API and the Worker. The view count has no such exemption.
 - Prometheus metrics are exposed at `GET /v2/internal/metrics` and require the admin token.
   `/health` is a liveness check; `/ready` reports the last observed database connectivity.
 
@@ -517,6 +645,7 @@ The application metrics have bounded label values:
 | `vidwiz_helper_last_poll_timestamp_seconds` | `workflow` | When a helper of this task type (`title_resolution`, `metadata`, `transcript`) last asked for work. Helpers long-poll, so a healthy helper refreshes it about every 30 seconds. Per API process. |
 | `vidwiz_llm_budget_limit_usd`, `vidwiz_llm_budget_remaining_usd` | none | The OpenRouter key's spending limit and what remains in the current period, read every 5 minutes from OpenRouter's key endpoint. `NaN` when unknown or when the key has no limit. A failed read keeps the last values. The API and the AI workers share this key. |
 | `vidwiz_llm_budget_checked_timestamp_seconds` | none | When the budget was last read successfully. |
+| `vidwiz_share_events_total` | `kind`, `event`, `recipient` | `kind`: `moment`, `video`. `event`: `created`, `shared` (first copy or send), `ended`, `viewed`, `saved`, `not_found` (a read of a link that existed but is no longer live; unknown tokens have no kind and are not counted). `recipient`: `new` for saves by an account created in the last 24 hours, `existing` for other saves, `none` for every other event. Tokens are never labels. |
 
 Failure reasons name the dependency that broke. Helpers send an `error_kind`
 with each failed task result, recorded as the reason on `task_retrying` and
@@ -575,6 +704,11 @@ chain at their callback because they do not return the optional field.
 
 ## Logging
 - API requests log a single structured entry with request/response metadata.
+- Share links log one INFO event per change: `share.created`, `share.shared`,
+  and `share.ended` (with `reason`: `stopped`, `taken_down`, `moment_deleted`,
+  or `video_removed`), each with `user_id`, `share_id`, `kind`, and `video_id`,
+  never the token. Request logs record paths, which include tokens; a token
+  gives the same access as the message that carried it.
 - `X-Request-ID` is generated if missing and echoed in responses.
 - Request/response bodies are logged for JSON/text content types, redacted and truncated.
 - Logging skips the metrics endpoint and Loki excludes `/v2/internal/tasks`.
@@ -598,7 +732,8 @@ chain at their callback because they do not return the optional field.
 
 ## Startup Requirements
 The server fails on startup if any of the following env vars are missing. `ENVIRONMENT`,
-`DB_URL`, `SECRET_KEY`, `VIDWIZ_INTERNAL_API_ADMIN_TOKEN`, and `GOOGLE_CLIENT_ID` must also be non-empty:
+`DB_URL`, `SECRET_KEY`, `VIDWIZ_INTERNAL_API_ADMIN_TOKEN`, `GOOGLE_CLIENT_ID`, and
+`SHARE_PREVIEW_KEY` must also be non-empty:
 - `ENVIRONMENT`
 - `DB_URL`
 - `SECRET_KEY`
@@ -613,3 +748,5 @@ The server fails on startup if any of the following env vars are missing. `ENVIR
 - `DODO_PAYMENTS_ENVIRONMENT`
 - `DODO_PAYMENTS_RETURN_URL`
 - `DODO_CREDIT_PRODUCTS`
+- `SHARE_PREVIEW_KEY` (the same random value the web app's Worker sends; any
+  value works locally)
