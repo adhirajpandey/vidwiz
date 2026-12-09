@@ -236,6 +236,25 @@ describe('a video that cannot play here', () => {
     // The moment's text stays.
     expect(screen.getByText('Settlement runs in batches')).toBeTruthy();
   });
+
+  it('shows the times as labels, since the player no longer plays', async () => {
+    setup(videoShare());
+    await screen.findByRole('button', { name: 'Play from 12:34' });
+    act(() => state.player!.onUnavailable!(150));
+    expect(screen.queryAllByRole('button', { name: /^Play from / })).toEqual([]);
+    const list = screen.getByRole('list', { name: 'Shared moments' });
+    expect(within(list).getByText('2:00')).toBeTruthy();
+    expect(within(list).getByText('12:34')).toBeTruthy();
+    expect(screen.getByText('5:00')).toBeTruthy();
+  });
+
+  it('shows the moment’s time as a label too', async () => {
+    setup(momentShare());
+    await screen.findByRole('button', { name: 'Play from 12:34' });
+    act(() => state.player!.onUnavailable!(101));
+    expect(screen.queryByRole('button', { name: 'Play from 12:34' })).toBeNull();
+    expect(screen.getByText('12:34')).toBeTruthy();
+  });
 });
 
 describe('links that do not load', () => {

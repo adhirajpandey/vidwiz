@@ -261,8 +261,9 @@ Workers.
     overview once it's ready.
   - When YouTube reports the video removed, private, or blocked from embedding
     (errors 100, 101, and 150, through `onUnavailable`), the page says it
-    doesn't play here and Watch on YouTube becomes the main action. The
-    player skips its own notice.
+    doesn't play here and Watch on YouTube becomes the main action. Time
+    chips become plain labels, since the player no longer plays. The player
+    skips its own notice.
   - Save to VidWiz saves at once when signed in and becomes a Saved · Open
     link. Signed out it goes to `/signup?next=` with `/s/:token?save=1`; back
     on the page the save runs once and `save` is removed with a replace. A

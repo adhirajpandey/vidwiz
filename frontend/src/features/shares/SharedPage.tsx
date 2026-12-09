@@ -123,6 +123,8 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   const title = videoTitle(data.video.title, videoId);
   const owner = data.viewer_is_owner;
   const seek = useCallback((atSeconds: number) => player.current?.watch(playFrom({ at_seconds: atSeconds })), []);
+  // Once the video can't play here the player ignores requests, so times become labels.
+  const onSeek = unavailable ? undefined : seek;
   const saveNext = `/s/${token}?save=1`;
 
   const { mutate } = save;
@@ -235,7 +237,7 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   );
   const card = moment && (
     <section aria-label="The moment" className="rounded-[14px] border border-border bg-card p-4">
-      <SharedMoment moment={moment} sharerName={data.sharer_name} onSeek={seek} />
+      <SharedMoment moment={moment} sharerName={data.sharer_name} onSeek={onSeek} />
       {!unavailable && (
         <div className="mt-3 pl-[4.25rem]">
           <Button size="sm" onClick={play}>{played ? <RotateCcw className="size-3.5" /> : <Play className="size-3.5" />}{played ? 'Play again' : 'Play the moment'}</Button>
@@ -246,7 +248,7 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   const list = isVideo && data.moments.length > 0 && (
     <ul aria-label="Shared moments" className="divide-y divide-border rounded-[14px] border border-border bg-card px-4">
       {data.moments.map((item, index) => (
-        <li key={`${item.at_seconds}-${index}`} className="py-3.5"><SharedMoment moment={item} sharerName={data.sharer_name} onSeek={seek} /></li>
+        <li key={`${item.at_seconds}-${index}`} className="py-3.5"><SharedMoment moment={item} sharerName={data.sharer_name} onSeek={onSeek} /></li>
       ))}
     </ul>
   );
@@ -258,7 +260,7 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
         <ul className="space-y-2">
           {data.video.overview.key_points.map((point, index) => (
             <li key={`${point.start_seconds}-${index}`} className="flex items-start gap-3 text-sm leading-6">
-              <span className="w-14 shrink-0 pt-0.5"><TimeChip seconds={point.start_seconds} onClick={() => player.current?.watch(point.start_seconds)} /></span>
+              <span className="w-14 shrink-0 pt-0.5"><TimeChip seconds={point.start_seconds} onClick={unavailable ? undefined : () => player.current?.watch(point.start_seconds)} /></span>
               <span>{point.text}</span>
             </li>
           ))}
