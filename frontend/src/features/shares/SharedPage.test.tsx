@@ -355,6 +355,19 @@ describe('the owner', () => {
     expect(sharesApi.save).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(location()).toBe(`/s/${TOKEN}`));
   });
+
+  it('keeps the YouTube link when the video cannot play here', async () => {
+    state.signedIn = true;
+    setup(momentShare({ viewer_is_owner: true }));
+    await screen.findByText('This is your link');
+    act(() => state.player!.onUnavailable!(150));
+    expect(screen.getByText('This video doesn’t play here. Watch it on YouTube.')).toBeTruthy();
+    const watch = screen.getAllByRole('link', { name: 'Watch on YouTube' });
+    expect(watch).toHaveLength(1);
+    expect(watch[0].getAttribute('href')).toBe('https://youtu.be/dQw4w9WgXcQ?t=749');
+    expect(screen.queryByRole('button', { name: 'Save to VidWiz' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Ask about this video' })).toBeNull();
+  });
 });
 
 describe('saving', () => {

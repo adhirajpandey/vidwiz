@@ -202,12 +202,14 @@ function SharedView({ data, token }: { data: PublicShare; token: string }) {
   const unavailableLine = unavailable && (
     <p role="status" className="text-sm text-muted-foreground">This video doesn’t play here. Watch it on YouTube.</p>
   );
+  // When the video can't play here, the actions' main button replaces this
+  // link. The owner has no actions, so keeps it.
   const titleBlock = (
     <div className="min-w-0 space-y-1">
       <h2 className="display text-2xl">{title}</h2>
       <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
         {data.video.channel && <span>{data.video.channel}</span>}
-        {!unavailable && <a href={youtube} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
+        {(!unavailable || owner) && <a href={youtube} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
           Watch on YouTube <ExternalLink className="size-3" />
         </a>}
       </p>
