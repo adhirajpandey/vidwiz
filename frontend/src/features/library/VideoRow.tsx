@@ -26,7 +26,7 @@ export default function VideoRow({ video, to, actions }: { video: LibraryVideo; 
   const latest = video.latest_moment;
   const LatestIcon = latest ? KIND_ICON[latest.kind] : null;
   const row = (
-    <Link to={to ?? `/v/${video.video_id}`} className={cn('flex items-start gap-4 rounded-[12px] p-2', actions ? 'pr-11' : 'hover:bg-muted')}>
+    <Link to={to ?? `/v/${video.video_id}`} className={cn('flex items-start gap-4 rounded-[12px] p-2', !actions && 'hover:bg-muted')}>
       <DurationThumbnail video={video} className="w-32 sm:w-40" />
       <div className="min-w-0 flex-1 py-0.5">
         <p className="line-clamp-2 text-[15px] font-semibold leading-snug">{highlight(videoTitle(video.title, video.video_id), q)}</p>
@@ -56,6 +56,12 @@ export default function VideoRow({ video, to, actions }: { video: LibraryVideo; 
     </Link>
   );
   if (!actions) return row;
-  // Beside the link, not inside it: a menu cannot be nested in a link.
-  return <div className="group relative rounded-[12px] hover:bg-muted">{row}<div className="absolute right-1 top-1">{actions}</div></div>;
+  // Beside the link, not inside it: a menu cannot be nested in a link. The
+  // actions get their own column, so a link mark beside the menu never covers the title.
+  return (
+    <div className="group flex items-start rounded-[12px] hover:bg-muted">
+      <div className="min-w-0 flex-1">{row}</div>
+      <div className="shrink-0 pr-1 pt-1">{actions}</div>
+    </div>
+  );
 }

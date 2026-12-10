@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Loader2, MoreHorizontal, Pencil, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, Link2, Loader2, MoreHorizontal, Pencil, Share2, Sparkles, Trash2, X } from 'lucide-react';
 import type { MomentRead } from '../../api';
 import { useNotify } from '../../hooks/useNotify';
 import Button from '../../components/ui/Button';
@@ -15,6 +15,9 @@ import { clearActiveRow, setActiveRow, useActiveRow } from './rowFocus';
 import MomentQuote from './MomentQuote';
 import MomentStatus from './MomentStatus';
 import ResolvePicker from './ResolvePicker';
+import ShareMark from '../shares/ShareMark';
+import ShareSheet from '../shares/ShareSheet';
+import { useShares } from '../shares/queries';
 import { playFrom, useDeleteMoment, useRequestAi, useUpdateMoment } from './queries';
 
 interface Props {
@@ -44,6 +47,17 @@ export default function MomentItem({ moment, onSeek, arrivedAt, showQuote = true
   const deleteButton = useRef<HTMLButtonElement>(null);
   const noteInput = useRef<HTMLTextAreaElement>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const shares = useShares();
+  // The mark is for this moment's own link; the note is public through either link.
+  const share = shares.moments.get(moment.id);
+  const videoShare = moment.video_id ? shares.videos.get(moment.video_id) : undefined;
+  const notePublic = Boolean(share?.include_notes || videoShare?.include_notes);
+  const [sharing, setSharing] = useState(false);
+  // The sheet hands focus back to what opened it: the menu, or the link mark while it is still there.
+  const sheetOpener = useRef<HTMLButtonElement | null>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
+  const openSheet = (from: HTMLButtonElement | null) => { sheetOpener.current = from; setSharing(true); };
+  const shareSelected = useRef(false);
   useEffect(() => () => { clearActiveRow(moment.id); }, [moment.id]);
   const cancelDelete = () => { if (remove.isPending) return; setDeleteError(null); clearActiveRow(moment.id); actionsButton.current?.focus(); };
   const stopEditing = () => { if (clearActiveRow(moment.id, 'edit')) actionsButton.current?.focus(); };
@@ -131,6 +145,9 @@ export default function MomentItem({ moment, onSeek, arrivedAt, showQuote = true
                   if (event.key === 'Escape') { event.preventDefault(); stopEditing(); }
                 }}
               />
+              {notePublic && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Link2 className="size-3.5" />Shown on your shared link.</p>
+              )}
               <div className="flex gap-2">
                 <Button size="sm" variant="primary" onClick={saveNote} disabled={update.isPending}><Check className="size-3.5" />Save</Button>
                 <Button size="sm" variant="ghost" onClick={() => { setDraft(moment.note ?? ''); stopEditing(); }}><X className="size-3.5" />Cancel</Button>
@@ -159,15 +176,20 @@ export default function MomentItem({ moment, onSeek, arrivedAt, showQuote = true
             </div>
           )}
         </div>
+        <div className="flex shrink-0 items-center">
+        {share && <ShareMark ref={markButton} share={share} onOpen={() => openSheet(markButton.current)} />}
         <Menu>
-          <Tooltip label="Edit note or delete">
+          <Tooltip label="Share, edit note or delete">
             <MenuTrigger asChild>
               <Button ref={actionsButton} variant="ghost" size="icon" aria-label="Moment actions" className="opacity-60 group-hover:opacity-100">
                 <MoreHorizontal className="size-4" />
               </Button>
             </MenuTrigger>
           </Tooltip>
-          <MenuContent onCloseAutoFocus={event => { if (rowActionSelected.current) { event.preventDefault(); (deleteButton.current ?? noteInput.current)?.focus(); } rowActionSelected.current = false; }}>
+          <MenuContent onCloseAutoFocus={event => { if (shareSelected.current || rowActionSelected.current) event.preventDefault(); if (rowActionSelected.current) (deleteButton.current ?? noteInput.current)?.focus(); shareSelected.current = false; rowActionSelected.current = false; }}>
+            <MenuItem onSelect={() => { shareSelected.current = true; openSheet(actionsButton.current); }}>
+              <Share2 className="size-4" />Share
+            </MenuItem>
             <MenuItem onSelect={() => { rowActionSelected.current = true; setDraft(moment.note ?? ''); setActiveRow({ id: moment.id, mode: 'edit' }); }}>
               <Pencil className="size-4" />{moment.note ? 'Edit note' : 'Add note'}
             </MenuItem>
@@ -176,7 +198,14 @@ export default function MomentItem({ moment, onSeek, arrivedAt, showQuote = true
             </MenuItem>
           </MenuContent>
         </Menu>
+        </div>
       </div>
+      <ShareSheet
+        subject={{ kind: 'moment', momentId: moment.id, hasNote: Boolean(moment.note) }}
+        open={sharing}
+        onOpenChange={setSharing}
+        onCloseAutoFocus={event => { event.preventDefault(); (sheetOpener.current?.isConnected ? sheetOpener.current : actionsButton.current)?.focus(); }}
+      />
     </li>
   );
 }

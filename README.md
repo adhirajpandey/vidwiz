@@ -24,6 +24,11 @@ with citations that play the source.
   answered by a model that searches, lists, and counts your videos and moments
   with tools before it answers. Answers are grounded in transcripts and
   moments, and every citation can be played or saved as a moment.
+- **Share**: send a moment, or a video with your moments on it, as a link.
+  Chat apps show a preview with the time and the words, and the page plays
+  from the moment without an account. You choose whether your notes go with
+  it, see how often it was opened, and can stop sharing at any time.
+  Recipients can save what you shared to their own VidWiz.
 
 The platform is built with:
 - **Frontend**: React (Vite), TypeScript, Tailwind CSS, TanStack Query

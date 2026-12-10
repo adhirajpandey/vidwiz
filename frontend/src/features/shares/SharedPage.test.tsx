@@ -352,6 +352,40 @@ describe('the owner', () => {
     expect(screen.getByRole('button', { name: 'Play the moment' })).toBeTruthy();
   });
 
+  it('manages the link from the bar and shows the ended page once it stops', async () => {
+    state.signedIn = true;
+    const link = { token: TOKEN, kind: 'moment' as const, moment_id: 7, video_id: 'dQw4w9WgXcQ', include_notes: false, view_count: 4, created_at: '2026-12-04T01:18:33+0530', shared_at: '2026-12-04T01:18:40+0530' };
+    vi.spyOn(sharesApi, 'list').mockResolvedValue({ items: [link] });
+    vi.spyOn(sharesApi, 'stop').mockResolvedValue(undefined);
+    let ended = false;
+    setup(() => { if (ended) throw notFound(); return momentShare({ viewer_is_owner: true }); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Share moment' });
+    expect(await within(sheet).findByText(/^Shared \d+ Dec · opened 4 times$/)).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }));
+    ended = true;
+    fireEvent.click(within(screen.getByRole('group', { name: 'Confirm stop sharing' })).getByRole('button', { name: 'Stop sharing' }));
+    expect(await screen.findByText('This link is no longer available')).toBeTruthy();
+    expect(sharesApi.stop).toHaveBeenCalledExactlyOnceWith(TOKEN);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(state.success).toHaveBeenCalledWith('Link stopped');
+    expect(screen.getByTestId('title').textContent).toBe('Link unavailable');
+  });
+
+  it('returns focus to Manage when the sheet closes', async () => {
+    state.signedIn = true;
+    vi.spyOn(sharesApi, 'list').mockResolvedValue({ items: [] });
+    vi.spyOn(sharesApi, 'update').mockResolvedValue({ token: TOKEN, kind: 'moment', moment_id: 7, video_id: 'dQw4w9WgXcQ', include_notes: false, view_count: 0, created_at: '2026-12-04T01:18:33+0530', shared_at: '2026-12-04T01:18:40+0530' });
+    setup(momentShare({ viewer_is_owner: true }));
+    const manage = await screen.findByRole('button', { name: 'Manage' });
+    fireEvent.click(manage);
+    const sheet = await screen.findByRole('dialog', { name: 'Share moment' });
+    fireEvent.keyDown(sheet, { key: 'Escape' });
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The dialog hands focus back after it unmounts.
+    await vi.waitFor(() => expect(document.activeElement).toBe(manage));
+  });
+
   it('does not save from a save=1 return, and drops the parameter', async () => {
     state.signedIn = true;
     setup(momentShare({ viewer_is_owner: true }), `/s/${TOKEN}?save=1`);

@@ -13,14 +13,15 @@ export function DialogContent({ title, description, children, className, ...prop
   description?: string;
   children: ReactNode;
   className?: string;
-} & Pick<ComponentPropsWithoutRef<typeof RadixDialog.Content>, 'onOpenAutoFocus' | 'onCloseAutoFocus'>) {
+} & Pick<ComponentPropsWithoutRef<typeof RadixDialog.Content>, 'onOpenAutoFocus' | 'onCloseAutoFocus' | 'onEscapeKeyDown'>) {
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-50 bg-[hsl(236_36%_10%/0.45)]" />
       <RadixDialog.Content
         {...props}
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-card p-5 shadow-xl focus:outline-none',
+          // Short screens scroll the dialog rather than cut it off.
+          'fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card p-5 shadow-xl focus:outline-none',
           className,
         )}
       >

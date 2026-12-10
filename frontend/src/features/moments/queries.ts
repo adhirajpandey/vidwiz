@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { momentsApi } from '../../api';
 import type { MomentRead, MomentUpdate, PassageSave } from '../../api';
 import { PROFILE_KEY } from '../../hooks/useProfile';
+import { shareKeys } from '../shares/queries';
 
 export const momentKeys = {
   all: ['moments'] as const,
@@ -9,12 +10,17 @@ export const momentKeys = {
   video: (videoId: string) => ['moments', 'video', videoId] as const,
 };
 
-/** Moment changes can affect the feed, a video's list, and the library counts. */
+/**
+ * Moment changes can affect the feed, a video's list, the library counts, and
+ * what shared links show: links read moments live, so a cached preview would
+ * show the old note or AI line.
+ */
 function useInvalidateMoments() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: momentKeys.all });
     void queryClient.invalidateQueries({ queryKey: ['library'] });
+    void queryClient.invalidateQueries({ queryKey: shareKeys.publicAll });
   };
 }
 
@@ -26,9 +32,17 @@ export function useUpdateMoment() {
   });
 }
 
+/** Deleting a moment also ends its link, so the link marks refresh too. */
 export function useDeleteMoment() {
   const invalidate = useInvalidateMoments();
-  return useMutation({ mutationFn: (id: number) => momentsApi.remove(id), onSuccess: invalidate });
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => momentsApi.remove(id),
+    onSuccess: () => {
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: shareKeys.all });
+    },
+  });
 }
 
 export function useRequestAi() {

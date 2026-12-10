@@ -9,7 +9,17 @@ let wideScreen = false;
 vi.stubGlobal('matchMedia', () => ({ matches: wideScreen, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
 vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 let completeChat: (id: number) => void;
-vi.mock('../../hooks/useSignedIn', () => ({ useSignedIn: () => true }));
+const auth = vi.hoisted(() => ({ signedIn: true }));
+vi.mock('../../hooks/useSignedIn', () => ({ useSignedIn: () => auth.signedIn }));
+vi.mock('../shares/ShareSheet', () => ({
+  // Closing runs the sheet's close focus handler, as the dialog does.
+  default: ({ open, subject, onOpenChange, onCloseAutoFocus }: { open: boolean; subject: unknown; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) => open ? (
+    <div role="dialog" aria-label="Share video">
+      <output>{JSON.stringify(subject)}</output>
+      <button onClick={() => { onOpenChange(false); onCloseAutoFocus?.(new Event('focus.close', { cancelable: true })); }}>Close</button>
+    </div>
+  ) : null,
+}));
 vi.mock('../../hooks/useNotify', () => ({ useNotify: () => ({}) }));
 const loaded = { data: { title: 'Test video', video_id: 'abc123DEF45' } };
 let video: Record<string, unknown> = loaded;
@@ -28,7 +38,7 @@ vi.mock('./AskPanel', () => ({ default: ({ onConversation, draft }: { onConversa
   completeChat = onConversation;
   return <div>Chat initialized{draft && <output>{draft.text}</output>}</div>;
 } }));
-afterEach(() => { cleanup(); video = loaded; wideScreen = false; });
+afterEach(() => { cleanup(); video = loaded; wideScreen = false; auth.signedIn = true; });
 
 function Location() {
   const navigate = useNavigate();
@@ -132,5 +142,35 @@ describe('moment arrivals', () => {
   it('has nothing to show without a moment in the link', () => {
     setup();
     expect(arrival()).toBe('none');
+  });
+});
+
+describe('sharing the video', () => {
+  it('offers Share by the title and opens the sheet for this video', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(JSON.parse(screen.getByRole('dialog', { name: 'Share video' }).querySelector('output')!.textContent!)).toEqual({ kind: 'video', videoId: 'abc123DEF45', title: 'Test video' });
+  });
+
+  it('returns focus to Share when the sheet closes', () => {
+    setup();
+    const share = screen.getByRole('button', { name: 'Share' });
+    fireEvent.click(share);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(share);
+  });
+
+  it('waits for the video before Share works', () => {
+    video = { isPending: true };
+    setup();
+    expect((screen.getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('hides Share from guests', () => {
+    auth.signedIn = false;
+    setup();
+    expect(screen.getByRole('heading', { name: 'Test video' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   });
 });
