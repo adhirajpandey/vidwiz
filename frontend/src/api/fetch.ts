@@ -42,9 +42,17 @@ function guestSessionId(): string | null {
   }
 }
 
+export interface ApiFetchInit extends RequestInit {
+  /**
+   * Leave a `401` to the caller instead of the global session-expired notice
+   * and redirect to `/login`, for flows that send the user back with `next`.
+   */
+  skipSessionExpiry?: boolean;
+}
+
 export async function apiFetch(
   input: string,
-  init: RequestInit = {}
+  { skipSessionExpiry = false, ...init }: ApiFetchInit = {}
 ): Promise<Response> {
   const headers = new Headers(getAuthHeaders());
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
@@ -59,6 +67,7 @@ export async function apiFetch(
 
   if (
     response.status === 401 &&
+    !skipSessionExpiry &&
     shouldNotifySessionExpired(input, headers)
   ) {
     markSessionExpiredHandled(response);
@@ -74,7 +83,11 @@ export async function apiFetch(
 export async function apiRequest<T>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
-  { body, params }: { body?: unknown; params?: QueryParams } = {}
+  {
+    body,
+    params,
+    skipSessionExpiry,
+  }: { body?: unknown; params?: QueryParams; skipSessionExpiry?: boolean } = {}
 ): Promise<T> {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params ?? {})) {
@@ -84,6 +97,7 @@ export async function apiRequest<T>(
   const response = await apiFetch(`${path}${search}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
+    skipSessionExpiry,
   });
   const text = await response.text();
   let data: unknown;

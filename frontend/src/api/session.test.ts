@@ -114,6 +114,27 @@ describe('shouldNotifySessionExpired', () => {
     expect(eventCount).toBe(0);
   });
 
+  it('leaves a 401 to the caller when the request opts out', async () => {
+    const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 60 }));
+    storage.getItem.mockImplementation((key) =>
+      key === 'token' ? `header.${payload}.signature` : null
+    );
+    const fetchMock = vi.fn(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    let eventCount = 0;
+    window.addEventListener(SESSION_EXPIRED_EVENT, () => {
+      eventCount += 1;
+    });
+
+    const response = await apiFetch('/shares/abc/save', { method: 'POST', skipSessionExpiry: true });
+
+    expect(response.status).toBe(401);
+    expect(eventCount).toBe(0);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init).not.toHaveProperty('skipSessionExpiry');
+    expect(new Headers(init.headers).get('Authorization')).toMatch(/^Bearer /);
+  });
+
   it('refuses to attach authentication headers to external URLs', async () => {
     await expect(
       apiFetch('https://example.com/collect')
@@ -163,6 +184,25 @@ describe('apiRequest', () => {
 
     const error = await apiRequest('GET', '/users/me').catch((cause: unknown) => cause);
     expect(normalizeApiError(error, 'Failed').handled).toBe(true);
+  });
+
+  it('throws an unhandled 401 without the session event when the request opts out', async () => {
+    const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 60 }));
+    storage.getItem.mockImplementation((key) =>
+      key === 'token' ? `header.${payload}.signature` : null
+    );
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
+    let eventCount = 0;
+    window.addEventListener(SESSION_EXPIRED_EVENT, () => {
+      eventCount += 1;
+    });
+
+    const error = await apiRequest('POST', '/shares/abc/save', { skipSessionExpiry: true })
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).response.status).toBe(401);
+    expect(normalizeApiError(error, 'Failed').handled).toBeFalsy();
+    expect(eventCount).toBe(0);
   });
 });
 

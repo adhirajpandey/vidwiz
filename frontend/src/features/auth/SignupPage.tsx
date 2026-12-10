@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { authApi, getValidationFieldErrors, normalizeApiError } from '../../api';
 import config from '../../config';
 import { useNotify } from '../../hooks/useNotify';
@@ -10,6 +10,7 @@ import { documentTitle } from '../../lib/title';
 import Button from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import AuthCard from './AuthCard';
+import { authPath } from './next';
 import { useAfterSignIn } from './useAfterSignIn';
 
 export default function SignupPage() {
@@ -18,6 +19,7 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const notify = useNotify();
   const done = useAfterSignIn();
+  const [params] = useSearchParams();
   const set = (key: keyof typeof form) => (value: string) => setForm(previous => ({ ...previous, [key]: value }));
 
   const submit = async (event: FormEvent) => {
@@ -56,7 +58,7 @@ export default function SignupPage() {
       <AuthCard
         title="Create your account"
         subtitle={`Start with ${config.SIGNUP_CREDITS} free credits`}
-        footer={<>Already have an account? <Link to="/login" className="font-medium underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">Log in</Link></>}
+        footer={<>Already have an account? <Link to={authPath('/login', params.get('next'))} className="font-medium underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">Log in</Link></>}
       >
         <form onSubmit={submit} className="space-y-3" noValidate>
           {field('name', 'Name', 'text', 'name')}

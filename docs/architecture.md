@@ -25,6 +25,16 @@ Provide a system-level view of how VidWiz components interact. Subsystem details
   summary, timestamped key points, and three starter questions. The worker
   saves it (`ready`) or reports `failed`; a failed overview can be retried for
   free. `SUMMARY_MODEL` selects the model.
+- **Share links**: A signed-in user shares a moment, or their moments on a
+  video, with `POST /v2/shares` and sends `/s/<token>` on the web app's
+  origin. When a chat app or browser requests that page, the Cloudflare
+  Worker reads `GET /v2/public/shares/<token>` with the shared preview key
+  (cached at the edge for up to a minute) and writes the preview tags into the
+  app shell, falling back to the default tags if the API doesn't answer. The
+  page then reads the same endpoint itself, counts one view
+  (`POST /v2/public/shares/<token>/views`), and plays the video in the YouTube
+  embed. A recipient can save the moment or video to their own library
+  (`POST /v2/shares/<token>/save`), signing up first if needed.
 - **Job states**: Every background job ends in an explicit state on its record
   (`transcript_status`, `overview_status`, a moment's `ai_status`). Workers
   report their own failures; a sweep fails jobs whose report never arrived.
@@ -34,6 +44,9 @@ Provide a system-level view of how VidWiz components interact. Subsystem details
 - **Extension auth sync**: Web app login/logout can sync JWT to the extension via Chrome external messaging.
 - **Personal API tokens**: Hashed, named, revocable tokens accepted only by capture endpoints (mobile automations and other capture clients).
 - **Guest sessions**: `X-Guest-Session-ID` header enables Wiz chat without a JWT.
+- **Share links**: `/v2/public/shares/*` need no credentials and take an
+  optional JWT. The web app's Worker sends `X-Share-Preview-Key` so its
+  preview reads skip the public rate limit.
 - **Admin token**: Required for `/v2/internal` endpoints.
   - Helpers/Lambdas use this token for polling tasks and writing results.
 

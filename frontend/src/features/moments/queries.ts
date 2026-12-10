@@ -71,6 +71,6 @@ const MOMENT_LEAD_SECONDS = 3;
  * Where playing a moment starts: a few seconds before it was saved, so the
  * sentence is heard coming in. The moment's time itself is `at_seconds`.
  */
-export function playFrom(moment: MomentRead): number {
+export function playFrom(moment: Pick<MomentRead, 'at_seconds'>): number {
   return Math.max(0, moment.at_seconds - MOMENT_LEAD_SECONDS);
 }

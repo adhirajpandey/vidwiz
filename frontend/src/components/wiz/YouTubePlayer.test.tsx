@@ -78,7 +78,7 @@ describe('YouTube Watch behavior', () => {
     expect(screen.queryByRole('status')).toBeNull();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.getByRole('status').textContent).toContain('Press Play');
-    act(() => options.events.onError());
+    act(() => options.events.onError({ data: 5 }));
     expect(screen.getByRole('status').textContent).toContain('unavailable');
     expect(screen.getByRole('link').getAttribute('href')).toContain('t=81s');
   });
@@ -153,5 +153,61 @@ describe('YouTube Watch behavior', () => {
     expect(screen.getByRole('status').textContent).toContain('could not load');
     expect(screen.getByRole('link').getAttribute('href')).toContain('t=81s');
     delete window.onYouTubeIframeAPIReady;
+  });
+});
+
+describe('Cue and unavailable videos', () => {
+  it('cues the start second without playing it', async () => {
+    render(<YouTubePlayer videoId="abc123DEF45" start={749.6} />);
+    await act(async () => {});
+    expect(options.playerVars.start).toBe(749);
+    act(() => options.events.onReady());
+    expect(instances[0].playVideo).not.toHaveBeenCalled();
+    expect(instances[0].seekTo).not.toHaveBeenCalled();
+  });
+
+  it('leaves the start out when none is given', async () => {
+    await setup();
+    expect(options.playerVars).not.toHaveProperty('start');
+  });
+
+  it('points its own YouTube link at the cue before anything was played', async () => {
+    delete window.YT;
+    render(<YouTubePlayer videoId="abc123DEF45" start={749} />);
+    await act(async () => {});
+    const script = document.querySelector('script[src="https://www.youtube.com/iframe_api"]')!;
+    await act(async () => script.dispatchEvent(new Event('error')));
+    expect(screen.getByRole('link', { name: 'Open on YouTube' }).getAttribute('href')).toContain('t=749s');
+    delete window.onYouTubeIframeAPIReady;
+  });
+
+  it.each([100, 101, 150])('hands error %i to onUnavailable without its own notice', async code => {
+    const onUnavailable = vi.fn();
+    const ref = createRef<YouTubePlayerHandle>();
+    render(<YouTubePlayer ref={ref} videoId="abc123DEF45" start={749} onUnavailable={onUnavailable} />);
+    await act(async () => {});
+    act(() => options.events.onReady());
+    act(() => ref.current!.watch(752));
+    act(() => options.events.onError({ data: code }));
+    expect(onUnavailable).toHaveBeenCalledExactlyOnceWith(code);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => ref.current!.watch(800));
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(instances[0].seekTo).toHaveBeenCalledOnce();
+  });
+
+  it('keeps its notice for other errors, or when nobody handles unavailable videos', async () => {
+    const onUnavailable = vi.fn();
+    const view = render(<YouTubePlayer videoId="abc123DEF45" onUnavailable={onUnavailable} />);
+    await act(async () => {});
+    act(() => options.events.onError({ data: 5 }));
+    expect(onUnavailable).not.toHaveBeenCalled();
+    expect(screen.getByRole('status').textContent).toContain('unavailable');
+    view.unmount();
+    render(<YouTubePlayer videoId="abc123DEF45" />);
+    await act(async () => {});
+    act(() => options.events.onError({ data: 150 }));
+    expect(screen.getByRole('status').textContent).toContain('unavailable');
   });
 });
