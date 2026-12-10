@@ -14,29 +14,45 @@ from src.library.schemas import (
     LibraryVideo,
 )
 from src.moments.models import Moment
+from src.shares import service as shares_service
 from src.videos.models import Video
 
 logger = logging.getLogger(__name__)
 
 
-def save_video(db: Session, user_id: int, video_id: str) -> None:
-    """Add a video to the user's library; saving twice is a no-op."""
+def save_video(db: Session, user_id: int, video_id: str, *, lock: bool = False) -> None:
+    """Add a video to the library, optionally locking its row until commit."""
     logger.debug("Saving video", extra={"user_id": user_id, "video_id": video_id})
-    db.execute(
-        insert(LibraryItem)
-        .values(user_id=user_id, video_id=video_id)
-        .on_conflict_do_nothing(index_elements=["user_id", "video_id"])
-    )
+    statement = insert(LibraryItem).values(user_id=user_id, video_id=video_id)
+    key = ["user_id", "video_id"]
+    if lock:
+        # PostgreSQL locks the conflicting row before evaluating WHERE.
+        # This keeps its fields intact and inserts a fresh row if a delete wins.
+        statement = statement.on_conflict_do_update(
+            index_elements=key,
+            set_={"added_at": statement.excluded.added_at},
+            where=False,
+        )
+    else:
+        statement = statement.on_conflict_do_nothing(index_elements=key)
+    db.execute(statement)
 
 
 def remove_video(db: Session, user_id: int, video_id: str) -> bool:
     """Delete a video from the library with the user's moments and chats for it.
 
+    The user's shares on the video, of both kinds, end in the same transaction.
     The video row, transcript, and overview are shared between users, so they
     stay. So does the credits ledger entry, which keeps a paid chat unlocked if
     the user saves the video again.
     """
-    item = db.get(LibraryItem, (user_id, video_id))
+    # Share creation locks this row too, so a share made during the removal is
+    # either ended below or refused once the row is gone.
+    item = db.execute(
+        select(LibraryItem)
+        .where(LibraryItem.user_id == user_id, LibraryItem.video_id == video_id)
+        .with_for_update()
+    ).scalar_one_or_none()
     if item is None:
         return False
     logger.debug("Removing video", extra={"user_id": user_id, "video_id": video_id})
@@ -62,6 +78,7 @@ def remove_video(db: Session, user_id: int, video_id: str) -> bool:
         .where(Conversation.id.in_(conversation_ids))
         .execution_options(synchronize_session=False)
     )
+    ended_shares = shares_service.end_video_shares(db, user_id, video_id)
     db.execute(
         delete(Moment)
         .where(Moment.user_id == user_id, Moment.video_id == video_id)
@@ -69,6 +86,7 @@ def remove_video(db: Session, user_id: int, video_id: str) -> bool:
     )
     db.delete(item)
     db.commit()
+    shares_service.record_ended(ended_shares, "video_removed")
     return True
 
 

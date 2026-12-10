@@ -14,6 +14,10 @@ class ErrorCode:
     INTERNAL_ERROR = "INTERNAL_ERROR"
     CONFLICT = "CONFLICT"
     RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    # A title capture without its video yet cannot be shared.
+    MOMENT_UNRESOLVED = "MOMENT_UNRESOLVED"
+    # The sharer cannot save their own share.
+    OWN_SHARE = "OWN_SHARE"
 
 
 class APIError(Exception):
@@ -74,8 +78,10 @@ class ForbiddenError(APIError):
 
 
 class ConflictError(APIError):
-    def __init__(self, message: str = "Conflict", details=None) -> None:
-        super().__init__(message, ErrorCode.CONFLICT, status.HTTP_409_CONFLICT, details)
+    def __init__(
+        self, message: str = "Conflict", details=None, code: str = ErrorCode.CONFLICT
+    ) -> None:
+        super().__init__(message, code, status.HTTP_409_CONFLICT, details)
 
 
 class RateLimitError(APIError):

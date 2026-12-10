@@ -17,6 +17,7 @@ REQUIRED_ENV_VARS = [
     "DODO_PAYMENTS_ENVIRONMENT",
     "DODO_PAYMENTS_RETURN_URL",
     "DODO_CREDIT_PRODUCTS",
+    "SHARE_PREVIEW_KEY",
 ]
 
 
@@ -49,6 +50,7 @@ def test_settings_requires_env_vars(monkeypatch, missing_key):
         "SECRET_KEY",
         "VIDWIZ_INTERNAL_API_ADMIN_TOKEN",
         "GOOGLE_CLIENT_ID",
+        "SHARE_PREVIEW_KEY",
     ],
 )
 def test_settings_rejects_empty_secrets(monkeypatch, key):
@@ -58,3 +60,15 @@ def test_settings_rejects_empty_secrets(monkeypatch, key):
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_share_rate_limits_have_defaults(monkeypatch):
+    _set_required_env(monkeypatch)
+    monkeypatch.delenv("RATE_LIMIT_SHARES", raising=False)
+    monkeypatch.delenv("RATE_LIMIT_SHARES_PUBLIC", raising=False)
+    from src.config import Settings
+
+    configured = Settings(_env_file=None)
+
+    assert configured.rate_limit_shares == "30/minute"
+    assert configured.rate_limit_shares_public == "120/minute"

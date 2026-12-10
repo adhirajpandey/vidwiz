@@ -23,6 +23,7 @@ from src.moments.models import Moment
 from src.moments.schemas import MomentRead
 from src.logging import current_correlation_id
 from src.shared.ratelimit import limiter
+from src.shares import service as shares_service
 from src.videos.dependencies import get_video_id_path
 from src.videos.schemas import VideoIdPath, VideoRead
 
@@ -247,3 +248,18 @@ def store_moment_ai(
     return MomentRead.model_validate(
         moments_service.save_ai_text(db, moment, payload.ai_text, payload.ai_model)
     )
+
+
+@router.delete(
+    "/shares/{token}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description="End a share link reported for abuse (internal).",
+)
+@limiter.exempt
+def take_down_share(
+    token: str,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_admin_token),
+) -> Response:
+    shares_service.take_down(db, token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

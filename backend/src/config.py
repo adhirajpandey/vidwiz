@@ -29,6 +29,16 @@ class Settings(BaseSettings):
         default="20/minute", alias="RATE_LIMIT_CONVERSATIONS"
     )
     rate_limit_videos: str = Field(default="30/minute", alias="RATE_LIMIT_VIDEOS")
+    # Share owner endpoints and saves.
+    rate_limit_shares: str = Field(default="30/minute", alias="RATE_LIMIT_SHARES")
+    # The public share read and view count, per IP. Higher than the videos limit
+    # because mobile carriers put many recipients behind one address.
+    rate_limit_shares_public: str = Field(
+        default="120/minute", alias="RATE_LIMIT_SHARES_PUBLIC"
+    )
+    # The web app's edge worker sends this on the public share read to skip its
+    # limit: its requests all come from the edge network's own addresses.
+    share_preview_key: NonEmptyStr = Field(alias="SHARE_PREVIEW_KEY")
     dodo_payments_api_key: str = Field(alias="DODO_PAYMENTS_API_KEY")
     dodo_payments_webhook_key: str = Field(alias="DODO_PAYMENTS_WEBHOOK_KEY")
     dodo_payments_environment: NonEmptyStr = Field(alias="DODO_PAYMENTS_ENVIRONMENT")

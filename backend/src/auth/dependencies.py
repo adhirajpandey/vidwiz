@@ -64,6 +64,35 @@ def get_current_user_id(
     return int(user_id)
 
 
+def get_optional_user_id(
+    authorization: HTTPAuthorizationCredentials | None = Security(bearer_auth),
+) -> int | None:
+    """The signed-in user's ID, or None. Never raises, so never sends 401.
+
+    An invalid or expired JWT, an API token, or a guest header all count as
+    signed out.
+    """
+    if not authorization:
+        return None
+    try:
+        payload = _decode(authorization.credentials)
+    except Exception as exc:
+        _reject_token(_rejection_reason(exc))
+        return None
+    if payload.get("type") == "long_term":
+        _reject_token("api_token_not_allowed")
+        return None
+    try:
+        user_id = int(payload.get("user_id"))
+    except (TypeError, ValueError):
+        user_id = 0
+    if not user_id:
+        _reject_token("invalid_payload")
+        return None
+    record_request_auth("jwt", user_id=user_id)
+    return user_id
+
+
 def get_viewer_context(
     authorization: HTTPAuthorizationCredentials | None = Security(bearer_auth),
     guest_session_id: str | None = Security(guest_session_auth),
