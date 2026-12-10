@@ -1,5 +1,6 @@
 import { ApiError, MESSAGES, api, capture, formatClock, getToken, isVideoUrl, playFrom, webUrl } from "./api.js";
 import { ARRIVAL_HOLD_MS, arrivalPhase } from "./arrival.js";
+import { copyShareLink } from "./share.js";
 import { tooltip } from "./tooltip.js";
 
 const $ = (id) => document.getElementById(id);
@@ -179,6 +180,7 @@ function momentRow(tab, moment) {
   }
   if (editingId === moment.id) body.append(noteEditor(tab, moment));
   if (confirmingId === moment.id) body.append(deleteConfirm(tab, moment));
+  if (shareError?.id === moment.id) body.append(shareErrorLine(false));
   item.append(time, body, momentActions(tab, moment));
   return item;
 }
@@ -195,10 +197,14 @@ document.addEventListener("scroll", () => closeActionsMenu?.(), true);
 let editingId = null;
 let confirmingId = null;
 let closeActionsMenu = null;
-// True while a row's edit or delete request is out. The row stays as it is
-// until the request ends, so nothing can start a second one or drop the draft.
+// True while a row's edit, delete, or copy request is out. The row stays as it
+// is until the request ends, so nothing can start a second one or drop the draft.
 let mutating = false;
-const busy = () => editingId !== null || confirmingId !== null;
+// Copy share link: the row whose link is being copied, and the last failure,
+// kept so list refreshes redraw it.
+let copyingId = null;
+let shareError = null;
+const busy = () => editingId !== null || confirmingId !== null || copyingId !== null;
 
 function setRowState(tab, { editing = null, confirming = null }) {
   if (mutating) return;
@@ -245,6 +251,8 @@ function momentActions(tab, moment) {
     menu.append(button);
     return button;
   };
+  // Share comes first, as in the web app; Delete stays last.
+  item("Copy share link", "", () => void copyLink(moment, toggle));
   item(moment.note ? "Edit note" : "Add note", "", () => setRowState(tab, { editing: moment.id }));
   item("Delete", "destructive", () => setRowState(tab, { confirming: moment.id }));
 
@@ -317,6 +325,48 @@ function rowError(container, error) {
     container.append(line);
   }
   line.textContent = error.message;
+}
+
+function shareErrorLine(announce) {
+  const line = document.createElement("p");
+  line.className = "row-error share-error";
+  // Announced once, not again on every list refresh.
+  if (announce) line.setAttribute("role", "alert");
+  line.textContent = shareError.message;
+  return line;
+}
+
+/**
+ * Copies the moment's share link. It runs inside the menu item's click, so
+ * the clipboard write keeps the click's user activation. Focus returns to the
+ * row's "…" button, as when the menu closes with Esc. Errors show in the row.
+ */
+async function copyLink(moment, toggle) {
+  if (mutating) return toggle.focus();
+  const copying = copyShareLink(moment.id);
+  toggle.focus();
+  // Like an edit or delete: other rows' actions wait, and a refresh already
+  // loading is discarded and fetched again afterwards.
+  mutating = true;
+  copyingId = moment.id;
+  listChanged++;
+  shareError = null;
+  for (const line of $("moments").querySelectorAll(".share-error")) line.remove();
+  try {
+    await copying;
+    feedback("Link copied", "success");
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      showLogin(error.message);
+      return;
+    }
+    shareError = { id: moment.id, message: error.message };
+    // Added to the row as it is; a redraw would drop another row's note draft.
+    $("moments").querySelector(`li[data-moment-id="${moment.id}"] .moment-body`)?.append(shareErrorLine(true));
+  } finally {
+    mutating = false;
+    copyingId = null;
+  }
 }
 
 /** Edits the note in place: Enter saves, Shift+Enter adds a line, Esc cancels. Empty removes it. */

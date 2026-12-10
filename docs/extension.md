@@ -10,8 +10,10 @@ Plain JavaScript modules, no bundler.
   host access to YouTube and the API; the `capture-moment` command
   (default Alt+S); `externally_connectable` for the web app origin.
 - `config.js`: web app and API origins for this build.
-- `api.js`: token storage, the authenticated JSON client, and `capture()`.
-  Shared by the popup and the background worker.
+- `api.js`: token storage, the authenticated JSON client, `capture()`, and
+  the share calls `createShare()` and `markShared()`. Shared by the popup and
+  the background worker.
+- `share.js`: the popup's Copy share link action.
 - `background.js` (module service worker): login and logout sync from the web
   app, the Alt+S capture, and opening the web app on first install.
 - `capture-bridge.js`: the web capture connection and command acknowledgements.
@@ -114,8 +116,8 @@ Plain JavaScript modules, no bundler.
   - The popup stays within Chrome's 600 px limit: only the moments list
     scrolls, under a count of the video's moments. Content sits 10px from
     each divider and from the popup's bottom.
-  - Each moment has the web app's "…" menu with **Add note** or **Edit
-    note**, and **Delete**. It opens below the button, or above it near the
+  - Each moment has the web app's "…" menu with **Copy share link**, **Add
+    note** or **Edit note**, and **Delete**, in that order. It opens below the button, or above it near the
     popup's bottom, stays inside the popup rather than the scrolling list,
     and closes on Escape, Tab, a click outside, focus leaving it, or scrolling;
     Home and End jump to the first and last item. The note is edited
@@ -131,6 +133,25 @@ Plain JavaScript modules, no bundler.
     While a row is being edited or confirmed, the list doesn't refresh, so
     nothing being typed is lost. A refresh already loading is discarded and
     fetched again afterwards, so it can't undo the edit or delete either.
+  - **Copy share link** (3.1.0+) copies the moment's public link,
+    `<web origin>/s/<token>`. In the click, it starts
+    `navigator.clipboard.write` with a `ClipboardItem` whose text is a promise
+    that runs `POST /v2/shares` with `{"moment_id": id}`, so the write keeps
+    the click's user activation while the request runs. `POST` is
+    get-or-create, so every copy of a moment gives the same link until it is
+    stopped in the web app. After the write succeeds, it sends
+    `PATCH /v2/shares/{token}` with `{"shared": true}`; a failure there
+    doesn't undo the copy and isn't shown. The popup sends nothing about
+    notes, so they follow the server's default: included when the moment has
+    one. While the request is out, the row stays as it is, as for an edit or
+    delete: other rows' actions wait, and a refresh already loading is
+    fetched again afterwards. The status line says "Link copied" for 3
+    seconds, like a save. Focus returns to the row's "…" button. Errors show in the row, and stay through
+    list refreshes until the next copy: "This moment is past the end of the
+    video." for `409 MOMENT_UNRESOLVED`, "The link could not be copied."
+    when the link was made but the clipboard write failed, otherwise "The
+    link was not created." A `401` shows the login view like every other call. It needs
+    no extra permission: the popup writes to the clipboard during a click.
   - If the tab moves to another video while the popup is open (autoplay or
     navigation), or leaves the video, the popup reloads for what the tab shows
     now, so a save never lands on a video other than the one shown.
@@ -207,7 +228,8 @@ extension, then reload the video page. No backend release or additional host
 permissions are needed. Standalone web shortcuts cannot receive keys while
 the cross-origin YouTube iframe has focus.
 
-Run `node --test extension/output.test.mjs extension/capture-bridge.test.mjs extension/arrival.test.mjs`
+After `pnpm install` in `frontend/` (`popup.test.mjs` runs the popup in
+the web app's jsdom), run `node --test extension/output.test.mjs extension/capture-bridge.test.mjs extension/arrival.test.mjs extension/share.test.mjs extension/popup.test.mjs`
 and the frontend capture shortcut and CaptureBar tests. Browser acceptance
 must use Chrome with the new unpacked extension and a matching web build:
 check YouTube and web capture, two video tabs, iframe focus, editing, menus,
